@@ -26,6 +26,9 @@
             <!-- AI 问答分区时：总开关和保存放在页头右侧 -->
             <StackPanel x:Name="AiHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
                 <TextBlock Text="AI 问答" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
+                <Border CornerRadius="999" BorderThickness="1" BorderBrush="{ThemeResource TfLineBrush}" Padding="8,1" VerticalAlignment="Center">
+                    <TextBlock Text="仅供娱乐" FontSize="11" Foreground="{ThemeResource TfStoneBrush}" />
+                </Border>
                 <ToggleSwitch x:Name="AiEnabledToggle" OnContent="已开启" OffContent="已关闭" MinWidth="0" VerticalAlignment="Center" />
                 <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnSaveAiConfigClick" FontSize="13" />
             </StackPanel>
@@ -174,6 +177,7 @@
                             <Button x:Name="AiSecHistoryBtn" Content="运行记录" Tag="history" Click="OnAiSectionClick" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Spacing="6" Padding="12,12,8,2" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="0,1,0,0">
+                            <TextBlock Text="实际测试体验较差，仅供娱乐。不同音箱表现不一，出问题时附上&#x201C;运行记录&#x201D;反馈。" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{ThemeResource TfInk3Brush}" />
                             <TextBlock Text="进入口令" FontSize="11" CharacterSpacing="90" Foreground="{ThemeResource TfInk3Brush}" />
                             <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}">
                                 <Run Text="小爱同学，" /><Run x:Name="AiCuePhraseRun" Text="进入 AI 模式" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
