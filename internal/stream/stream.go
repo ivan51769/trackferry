@@ -66,6 +66,8 @@ type Handle struct {
 	speechDelivered bool
 	speechCovered   int64
 	speechEnding    bool
+	stray           func() // told when a speaker comes for the clip again once it is over
+	strayAt         time.Time
 }
 
 // Served is how much of a stream the speaker took so far.
@@ -470,6 +472,17 @@ func (h *Handle) SilenceSpeech() {
 		h.it.data = nil
 	}
 }
+
+// AfterOver has f told when a speaker comes for the clip again after it was silenced, at most
+// once in strayGap: firmware that goes on with the address plays silence with its light on.
+func (h *Handle) AfterOver(f func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stray = f
+}
+
+// strayGap spaces out what a speaker that keeps coming for a silenced clip is told and logged.
+const strayGap = 30 * time.Second
 
 func (h *Handle) SpeechDelivered() bool {
 	h.mu.Lock()

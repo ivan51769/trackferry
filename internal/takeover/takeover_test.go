@@ -43,6 +43,7 @@ type fakeSpeaker struct {
 	playHook func()
 	volHook  func(v int) error // an answer that got lost: the volume is set all the same
 	pos      func() int64      // the position it reports; 1000 when nil
+	stubborn int               // stops it ignores, as some firmware does
 }
 
 func newSpeaker() *fakeSpeaker {
@@ -84,6 +85,10 @@ func (f *fakeSpeaker) PlayerOp(_ context.Context, _ string, action string) error
 	defer f.mu.Unlock()
 	f.log(action)
 	if action == "stop" {
+		if f.stubborn > 0 {
+			f.stubborn--
+			return nil
+		}
 		f.playing = ""
 	}
 	return nil
