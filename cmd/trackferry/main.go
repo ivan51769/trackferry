@@ -562,6 +562,10 @@ func serve() error {
 	sources.Recall = func(key string) (online.Saved, bool) {
 		var saved online.Saved
 		row, ok, err := st.RecallOnline(context.Background(), key)
+		if err == nil && !ok {
+			// 同步来的歌单里的歌没搜过，歌单里存着它是哪一首
+			row, ok, err = st.ListedOnline(context.Background(), key)
+		}
 		if err != nil || !ok || json.Unmarshal([]byte(row), &saved) != nil {
 			return online.Saved{}, false
 		}
