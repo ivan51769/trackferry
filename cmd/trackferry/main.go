@@ -854,7 +854,7 @@ func serve() error {
 	checker.MigrateLegacyTVCache(filepath.Join(update.Dir(cfg.DataDir), "tv"))
 	go checker.Run(ctx)
 	fund := &funding.Keeper{Client: checker.Client, Enabled: cfg.UpdateCheck, File: filepath.Join(update.Dir(cfg.DataDir), "funding.json"), Log: log}
-	atHome := home.New(home.Source{Hub: hub, Devices: st.Devices, Pending: st.PendingVolumes, Status: xm.PlayStatus,
+	atHome := home.New(home.Source{Hub: hub, Devices: st.Devices, Pending: st.PendingVolumes, Status: xm.PlayStatus, Queue: api.HomeQueue(dispatcher), Ready: streams.Ready,
 		Colors: func(ctx context.Context, id string) []string {
 			resp, err := lib.ServerCover(ctx, id, "160")
 			if err != nil {
@@ -972,7 +972,7 @@ func serve() error {
 		MaxHeaderBytes:    16 << 10,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
+	ln, err := net.Listen(config.ListenNetwork(cfg.Listen), cfg.Listen)
 	if err != nil {
 		return err
 	}

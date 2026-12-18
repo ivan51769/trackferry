@@ -30,6 +30,7 @@ type fakeSpeaker struct {
 	least    int    // what 0 leads to
 	playing  string // audio id currently playing, "" = idle
 	calls    []string
+	pushed   []string // the addresses pushed, in order
 	volumes  []int
 	fetch    chan struct{} // closed on the first PlayURL (the speaker pulls the stream)
 	late     bool
@@ -49,6 +50,12 @@ func newSpeaker() *fakeSpeaker {
 }
 
 func (f *fakeSpeaker) log(c string) { f.calls = append(f.calls, c) }
+
+func (f *fakeSpeaker) urls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.pushed)
+}
 
 func (f *fakeSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
 	f.mu.Lock()
@@ -106,10 +113,11 @@ func (f *fakeSpeaker) Speak(_ context.Context, _ string, text string) error {
 	return f.speakErr
 }
 
-func (f *fakeSpeaker) PlayURL(context.Context, string, string, string) error {
+func (f *fakeSpeaker) PlayURL(_ context.Context, _, _, url string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log("play")
+	f.pushed = append(f.pushed, url)
 	if f.playHook != nil {
 		f.playHook()
 	}

@@ -1835,6 +1835,7 @@ class ClientApiService(
                 coverUrl = coverUrl,
                 canManage = canManage,
                 managersLabel = managersLabel,
+                deletable = obj.optBoolean("deletable", false),
             )
         }
 

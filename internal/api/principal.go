@@ -89,6 +89,7 @@ const (
 	RouteMember RouteRole = "member"
 	RouteAdmin  RouteRole = "admin"
 	RouteHA     RouteRole = "ha"
+	RoutePush   RouteRole = "push"
 	RouteClient RouteRole = "client"
 )
 

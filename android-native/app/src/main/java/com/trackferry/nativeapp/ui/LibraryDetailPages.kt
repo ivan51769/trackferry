@@ -2131,20 +2131,22 @@ internal fun PlaylistDetailScreen(
                             fontSize = DesignTokens.TypeSize.caption,
                         )
                     }
-                    if (playlist.isLocal && playlist.canManage) {
+                    if ((playlist.isLocal || playlist.deletable) && playlist.canManage) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            PwaButton(
-                                text = "重命名",
-                                kind = PwaBtnKind.Quiet,
-                                small = true,
-                                onClick = {
-                                    draftName = displayName
-                                    editingMode = "rename"
-                                },
-                            )
+                            if (playlist.isLocal) {
+                                PwaButton(
+                                    text = "重命名",
+                                    kind = PwaBtnKind.Quiet,
+                                    small = true,
+                                    onClick = {
+                                        draftName = displayName
+                                        editingMode = "rename"
+                                    },
+                                )
+                            }
                             PwaButton(
                                 text = "删除歌单",
                                 kind = PwaBtnKind.Quiet,
@@ -2275,7 +2277,11 @@ internal fun PlaylistDetailScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
                         if (isDelete) {
                             Text(
-                                text = "删除「$displayName」？里面的歌曲会留在曲库和收藏中。",
+                                text = if (playlist.isLocal) {
+                                    "删除「$displayName」？里面的歌曲会留在曲库和收藏中。"
+                                } else {
+                                    "在${playlist.fromLabel.ifBlank { "曲库服务器" }}上删除「$displayName」？那边的 App 里也会一起消失，里面的歌曲会留在曲库和收藏中。"
+                                },
                                 color = palette.ink2,
                                 fontSize = DesignTokens.TypeSize.body,
                             )

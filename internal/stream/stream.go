@@ -430,14 +430,20 @@ func (s *Server) ToneFor(noWAV bool) (*Handle, error) {
 
 // Speech registers a short reply using the same range-capable transport as a test tone.
 func (s *Server) Speech(data []byte, format string) (*Handle, error) {
+	return s.Clip("AI 语音", data, format)
+}
+
+// Clip registers a short recording that is heard once: a speaker that asks for it again after it
+// is over gets silence.
+func (s *Server) Clip(label string, data []byte, format string) (*Handle, error) {
 	if len(data) == 0 || len(data) > 8<<20 || format != "mp3" && format != "wav" {
 		return nil, errors.New("语音音频不受支持")
 	}
 	ext := "." + format
 	meta, _ := audio.ReadMeta(bytes.NewReader(data), ext, int64(len(data)))
-	h, err := s.register(&item{h: &Handle{Label: "AI 语音", Duration: meta.Duration}, speech: true, speechSize: int64(len(data)), data: data, ctype: audioTypes[ext], name: "speech" + ext}, ext)
+	h, err := s.register(&item{h: &Handle{Label: label, Duration: meta.Duration}, speech: true, speechSize: int64(len(data)), data: data, ctype: audioTypes[ext], name: "speech" + ext}, ext)
 	if err == nil {
-		time.AfterFunc(max(2*time.Minute, meta.Duration+30*time.Second), h.SilenceSpeech)
+		time.AfterFunc(max(2*time.Minute, 2*meta.Duration+time.Minute), h.SilenceSpeech)
 	}
 	return h, err
 }
@@ -723,8 +729,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		}
 	}
 
-	// Audio outlives the server's general write timeout.
-	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Hour))
+	// Audio outlives the server's general write timeout; radio has no end of its own.
+	longest := 3 * time.Hour
+	if it.open != nil && h.Duration <= 0 {
+		longest = 24 * time.Hour
+	}
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(longest))
 	if it.ctype != "" {
 		w.Header().Set("Content-Type", it.ctype)
 	}

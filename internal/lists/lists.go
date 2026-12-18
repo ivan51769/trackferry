@@ -107,6 +107,9 @@ type List struct {
 	SyncedMS  int64  `json:"synced_ms,omitempty"`
 	SyncError string `json:"sync_error,omitempty"`
 	Library   int    `json:"library,omitempty"` // how many of its songs the library has, when known
+	// Deletable: a library server's playlist that can be deleted there from here. (Those kept
+	// here are Local, and always can.)
+	Deletable bool `json:"deletable,omitempty"`
 }
 
 // Errors for people.
@@ -531,7 +534,8 @@ func (s *Service) writable(ctx context.Context) ([]List, error) {
 			}
 			read++
 			for _, p := range all {
-				l := List{ID: p.GUID, Name: p.Name, Cover: p.Cover, Tracks: p.Tracks}
+				_, del := r.(library.PlaylistDeleter)
+				l := List{ID: p.GUID, Name: p.Name, Cover: p.Cover, Tracks: p.Tracks, Deletable: del}
 				if i > 0 {
 					l.ID = r.Kind() + "~" + p.GUID
 				}
@@ -595,9 +599,10 @@ func remotePlaylists(ctx context.Context, r library.Server) ([]List, error) {
 	if err != nil {
 		return nil, fmt.Errorf("没能读到%s的歌单：%w", r.Name(), err)
 	}
+	_, del := r.(library.PlaylistDeleter)
 	out := make([]List, 0, len(all))
 	for _, p := range all {
-		out = append(out, List{ID: r.Kind() + "~" + p.GUID, Name: p.Name, Cover: p.Cover, Tracks: p.Tracks, From: r.Name()})
+		out = append(out, List{ID: r.Kind() + "~" + p.GUID, Name: p.Name, Cover: p.Cover, Tracks: p.Tracks, From: r.Name(), Deletable: del})
 	}
 	return out, nil
 }
@@ -942,13 +947,42 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	n, ok := localID(id)
 	if !ok {
-		return ErrReadOnly
+		return s.deleteOnServer(ctx, id)
 	}
 	if err := s.St.DeleteList(ctx, n); errors.Is(err, store.ErrNoList) {
 		return ErrNoList
 	} else {
 		return err
 	}
+}
+
+// deleteOnServer deletes a playlist kept on a library server, there. Only an ID the server
+// lists as one of its playlists is sent: Jellyfin and Emby delete any item by its ID.
+func (s *Service) deleteOnServer(ctx context.Context, id string) error {
+	if id == "" || id == "favorites" || strings.HasPrefix(id, libAlbumPrefix) || s.Lib == nil {
+		return ErrReadOnly
+	}
+	if s.local() && !strings.Contains(id, "~") {
+		return ErrNoList
+	}
+	r, raw, err := s.listOn(ctx, id)
+	if err != nil {
+		return err
+	}
+	d, ok := r.(library.PlaylistDeleter)
+	if !ok {
+		return library.ErrPlaylistDelete
+	}
+	all, err := r.Playlists(ctx)
+	if err != nil {
+		return fmt.Errorf("没能读到%s的歌单：%w", r.Name(), err)
+	}
+	for _, p := range all {
+		if p.GUID == raw {
+			return d.DeletePlaylist(ctx, raw)
+		}
+	}
+	return ErrNoList
 }
 
 // Add puts songs at the end of a playlist kept here, or of the favourites with id

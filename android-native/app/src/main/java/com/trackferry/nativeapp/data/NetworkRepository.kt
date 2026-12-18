@@ -1842,6 +1842,7 @@ class NetworkRepository(
                                 .put("read_only", pl.readOnly)
                                 .put("can_manage", pl.canManage)
                                 .put("managers_label", pl.managersLabel)
+                                .put("deletable", pl.deletable)
                                 .put("from_source", pl.fromLabel)
                                 .put("last_played_index", pl.lastPlayedIndex)
                                 .put("last_played_position_ms", pl.lastPlayedPositionMs)
@@ -2024,6 +2025,7 @@ class NetworkRepository(
                         fromLabel = obj.optString("from_source", ""),
                         canManage = obj.optBoolean("can_manage", true),
                         managersLabel = obj.optString("managers_label", ""),
+                        deletable = obj.optBoolean("deletable", false),
                     )
                 )
             }

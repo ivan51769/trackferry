@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { Command, Device, LayerName, ObserverStatus, Route, TakeoverRun } from '../api';
 import { api, ApiError } from '../api';
 import { useSession } from '../session';
+import { homeReady } from '../permissions';
 import { localPlayer } from '../experience';
 import { DesktopList, HistoryButton, RandomButton, SourceChip, TimerButton } from '../local-player/PlayerTools';
 import { Cover } from '../components/Cover';
@@ -199,7 +200,10 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const refresh = useCallback(async () => {
     if (asked.current < 0) return;
     if (!canSettings) {
-      setCmds((cur) => cur ?? []);
+      // 同一个标签页里先登过管理员：别把留下的听歌状态和记录给家人看。
+      known = null;
+      setObs(null);
+      setCmds([]);
       return;
     }
     const mine = ++asked.current;
@@ -268,7 +272,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
 
   const native = !scene?.route || scene.route.decision === 'native';
   const pic = native ? fishPicture : playingPicture(scene.route!, 1024);
-  const ready = listen || !!tv || !!obs && !!cmds;
+  const ready = homeReady({ listen, tv: !!tv, canSettings, observer: !!obs, commands: !!cmds });
   useEffect(() => { if (ready) water?.show(pic); }, [water, pic.src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onlineKey = native ? undefined : isHere ? hereSong(h)?.online : tv ? tvTrack?.online || playback?.current.online : scene?.run?.song?.online;

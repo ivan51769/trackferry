@@ -268,3 +268,46 @@ func TestRemoveFromServerPlaylist(t *testing.T) {
 		}
 	}
 }
+
+type deletingLibrary struct {
+	writableLibrary
+	deleted []string
+}
+
+func (r *deletingLibrary) DeletePlaylist(_ context.Context, id string) error {
+	r.deleted = append(r.deleted, id)
+	return nil
+}
+
+func TestDeleteServerPlaylist(t *testing.T) {
+	ctx := context.Background()
+	s := service(t, nil)
+	first := &deletingLibrary{writableLibrary: writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindFeiniu}}}
+	second := &writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindJellyfin}}
+	s.Lib.Servers = []library.Server{first, second}
+	if err := s.St.SetSetting(ctx, library.SettingOrder, "feiniu,jellyfin"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.BrowsePlaylists(ctx, library.KindFeiniu)
+	if err != nil || len(got) != 1 || !got[0].Deletable {
+		t.Fatalf("feiniu lists should say they can be deleted: %+v %v", got, err)
+	}
+	if got, _ := s.BrowsePlaylists(ctx, library.KindJellyfin); len(got) != 1 || got[0].Deletable {
+		t.Fatalf("a server without delete says so: %+v", got)
+	}
+	// An ID the server does not list as a playlist is never sent: it could be an album or a song.
+	if err := s.Delete(ctx, "feiniu~not-a-playlist"); !errors.Is(err, ErrNoList) || len(first.deleted) != 0 {
+		t.Fatalf("unknown id: %v %v", err, first.deleted)
+	}
+	if err := s.Delete(ctx, "jellyfin~commute"); !errors.Is(err, library.ErrPlaylistDelete) {
+		t.Fatalf("server without delete: %v", err)
+	}
+	for _, id := range []string{"favorites", "libalbum:7", ""} {
+		if err := s.Delete(ctx, id); !errors.Is(err, ErrReadOnly) {
+			t.Fatalf("%q: %v", id, err)
+		}
+	}
+	if err := s.Delete(ctx, "feiniu~commute"); err != nil || len(first.deleted) != 1 || first.deleted[0] != "commute" {
+		t.Fatalf("delete: %v %v", err, first.deleted)
+	}
+}
