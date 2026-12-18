@@ -428,7 +428,7 @@ small { font-size: 13px; }
   display: flex; flex-direction: column; justify-content: flex-end; } .words > * { flex: none; }
 .words > .title { flex: 0 1 auto; min-height: 0; overflow: hidden; }
 /* With the local controls under it the title shares the height with them, so it is sized by height too. */
-.words:has(> .ctls) h1 { font-size: clamp(34px, calc(var(--w) * .98), min(15vh, 150px)); }
+@media (min-width: 761px) { .words:has(> .ctls) h1 { font-size: clamp(34px, calc(var(--w) * .98), min(15vh, 150px)); } }
 .words > * { animation: rise .9s var(--out) both; } .words > :nth-child(2) { animation-delay: .45s; } .words > :nth-child(3) { animation-delay: .62s; }
 @keyframes rise { from { opacity: 0; transform: translateY(26px); } }
 .said { font-size: 17px; color: var(--ink2); margin-bottom: 14px; } .said span { color: var(--ink3); margin-left: 12px; font-size: 14px; }
