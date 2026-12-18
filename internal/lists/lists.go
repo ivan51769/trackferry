@@ -114,16 +114,17 @@ type List struct {
 
 // Errors for people.
 var (
-	ErrNotLinked  = errors.New("收藏和歌单存在曲库服务器上，可它现在没有连接；设置里把收藏和歌单改存本地就行")
-	ErrOnline     = errors.New("这首是在线歌，曲库服务器存不了；设置里把收藏和歌单改存本地就行")
-	ErrReadOnly   = errors.New("收藏和歌单现在存在曲库服务器上，歌单要到那边建、改、删")
-	ErrNoSong     = errors.New("不知道是哪首歌")
-	ErrGoneSong   = errors.New("找不到这首歌了，请重新搜索")
-	ErrNoList     = errors.New("没有这个歌单了")
-	ErrMirror     = errors.New("网易云的歌单只能看不能改")
-	ErrChart      = errors.New("榜单只能看不能改；想改就先存成歌单")
-	ErrQueued     = errors.New("正在转存到曲库，完成后自动加入歌单")
-	ErrListLocked = errors.New("这个歌单有专人管理，要删歌请在 App 里删")
+	ErrNotLinked     = errors.New("收藏和歌单存在曲库服务器上，可它现在没有连接；设置里把收藏和歌单改存本地就行")
+	ErrOnline        = errors.New("这首是在线歌，曲库服务器存不了；设置里把收藏和歌单改存本地就行")
+	ErrReadOnly      = errors.New("收藏和歌单现在存在曲库服务器上，歌单要到那边建、改、删")
+	ErrNoSong        = errors.New("不知道是哪首歌")
+	ErrGoneSong      = errors.New("找不到这首歌了，请重新搜索")
+	ErrNoList        = errors.New("没有这个歌单了")
+	ErrMirror        = errors.New("网易云的歌单只能看不能改")
+	ErrChart         = errors.New("榜单只能看不能改；想改就先存成歌单")
+	ErrQueued        = errors.New("正在转存到曲库，完成后自动加入歌单")
+	ErrListLocked    = errors.New("这个歌单有专人管理，要删歌请在 App 里删")
+	ErrAmbiguousList = errors.New("另一台曲库服务器上也有同样编号的歌单，为免删错，请刷新后到「歌单」里按曲库分开的那一栏删")
 )
 
 // ListLockedError 表示受管理者保护的歌单拒绝来自家庭设备（语音）的删歌请求。
@@ -973,16 +974,36 @@ func (s *Service) deleteOnServer(ctx context.Context, id string) error {
 	if !ok {
 		return library.ErrPlaylistDelete
 	}
+	if !strings.Contains(id, "~") {
+		// A bare ID names a playlist of whichever server is first now. When the order changed
+		// after the playlist was opened, another server holding a playlist by the same ID would
+		// lose it: send nothing unless only one server has that ID.
+		for _, o := range s.Lib.On(ctx) {
+			if o.Kind() == r.Kind() {
+				continue
+			}
+			if all, err := o.Playlists(ctx); err == nil && hasPlaylist(all, raw) {
+				return ErrAmbiguousList
+			}
+		}
+	}
 	all, err := r.Playlists(ctx)
 	if err != nil {
 		return fmt.Errorf("没能读到%s的歌单：%w", r.Name(), err)
 	}
-	for _, p := range all {
-		if p.GUID == raw {
-			return d.DeletePlaylist(ctx, raw)
-		}
+	if hasPlaylist(all, raw) {
+		return d.DeletePlaylist(ctx, raw)
 	}
 	return ErrNoList
+}
+
+func hasPlaylist(all []library.RemoteList, guid string) bool {
+	for _, p := range all {
+		if p.GUID == guid {
+			return true
+		}
+	}
+	return false
 }
 
 // Add puts songs at the end of a playlist kept here, or of the favourites with id

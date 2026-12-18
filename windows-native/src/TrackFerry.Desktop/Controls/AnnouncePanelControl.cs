@@ -128,8 +128,7 @@ public sealed class AnnouncePanelControl : UserControl
         _shown = null;
         Visibility = Visibility.Visible;
         Render();
-        _ = _session.LoadAsync();
-        OpenVoice();
+        _ = LoadThenOpenAsync(_session);
         _hold.Focus(FocusState.Programmatic);
     }
 
@@ -159,13 +158,20 @@ public sealed class AnnouncePanelControl : UserControl
             _opening++;
             _session.Shut(_session.Trouble);
         }
-        else if (_session.Voice is null) OpenVoice();
+        else if (_session.Voice is null && _session.Usable) OpenVoice();
     }
 
     public void RefreshTheme()
     {
         _shown = null;
         if (IsOpen) Render();
+    }
+
+    /// <summary>先知道音箱能不能传声，再打开麦克风。</summary>
+    private async Task LoadThenOpenAsync(AnnounceSession session)
+    {
+        await session.LoadAsync();
+        if (session == _session && session.Usable && _seen) OpenVoice();
     }
 
     private async void OpenVoice()

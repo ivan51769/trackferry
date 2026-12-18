@@ -222,7 +222,7 @@ func (s *Server) announce(w http.ResponseWriter, r *http.Request) {
 	if !s.requireHomeControl(w, r) { // it may have been taken away during the upload
 		return
 	}
-	s.startClip(w, r, principalOrFamily(r.Context()).UserID, "传声", devs, clipAudio{clip.WAV, "wav", clip.Length}, func(store.Device) int { return volume })
+	s.startClip(w, r, principalOrFamily(r.Context()).UserID, "传声", devs, clipAudio{clip.WAV, "wav", clip.Length}, clipVolume{set: volume})
 }
 
 type clipAudio struct {
@@ -232,7 +232,11 @@ type clipAudio struct {
 }
 
 // startClip plays a clip on several speakers and answers with the job to ask about.
-func (s *Server) startClip(w http.ResponseWriter, r *http.Request, owner int64, what string, devs []store.Device, a clipAudio, volume func(store.Device) int) {
+// clipVolume is the volume a clip plays at: set, or else the speaker's own, turned down to most
+// when that is set and the speaker is louder. 0 is neither.
+type clipVolume struct{ set, most int }
+
+func (s *Server) startClip(w http.ResponseWriter, r *http.Request, owner int64, what string, devs []store.Device, a clipAudio, volume clipVolume) {
 	b := make([]byte, 12)
 	rand.Read(b)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*a.length+announceWait)
@@ -281,7 +285,7 @@ func (s *Server) startClip(w http.ResponseWriter, r *http.Request, owner int64, 
 				defer jobs.Unlock()
 				f(&j.targets[i])
 			}
-			res, note, err := s.playClip(ctx, d, what, a, mp3, volume(d), func(ctx context.Context) { arrived(); together.wait(ctx) },
+			res, note, err := s.playClip(ctx, d, what, a, mp3, volume, func(ctx context.Context) { arrived(); together.wait(ctx) },
 				func() { set(func(t *announceTarget) { t.State = announcePlaying }) })
 			set(func(t *announceTarget) {
 				t.Resumed = res.Resumed
@@ -313,7 +317,7 @@ func (s *Server) startClip(w http.ResponseWriter, r *http.Request, owner int64, 
 	writeJSON(w, http.StatusAccepted, out)
 }
 
-func (s *Server) playClip(ctx context.Context, d store.Device, label string, a clipAudio, mp3 func() ([]byte, error), volume int, ready func(context.Context), started func()) (res takeover.ClipResult, note string, err error) {
+func (s *Server) playClip(ctx context.Context, d store.Device, label string, a clipAudio, mp3 func() ([]byte, error), volume clipVolume, ready func(context.Context), started func()) (res takeover.ClipResult, note string, err error) {
 	data, format := a.data, a.format
 	if format == "wav" && xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off) {
 		if b, err := mp3(); err == nil {
@@ -342,7 +346,7 @@ func (s *Server) playClip(ctx context.Context, d store.Device, label string, a c
 		handles = append(handles, h)
 		return track(h), h.SilenceSpeech, nil
 	}
-	res, err = s.Engine.Interject(ctx, d.DeviceID, d.Hardware, takeover.Clip{Track: track(h), AudioID: d.CoverAudioID, Volume: volume,
+	res, err = s.Engine.Interject(ctx, d.DeviceID, d.Hardware, takeover.Clip{Track: track(h), AudioID: d.CoverAudioID, Volume: volume.set, MaxVolume: volume.most,
 		Ready: ready, Started: started, Over: h.SilenceSpeech, Fresh: fresh})
 	for _, h := range handles {
 		h.SilenceSpeech()

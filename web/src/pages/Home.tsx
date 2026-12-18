@@ -156,10 +156,14 @@ function again(r?: Route | null): Playback | null {
 export function Home({ devices, navigate, onRelink }: HomeProps) {
   const listen = localPlayer();
   const water = useWater();
-  const [obs, setObs] = useState<ObserverStatus | null>(listen ? null : known?.obs ?? null);
-  const [cmds, setCmds] = useState<Command[] | null>(listen ? [] : known?.cmds ?? null);
-  const [runs, setRuns] = useState<TakeoverRun[]>(listen ? [] : known?.runs ?? []);
-  const [more, setMore] = useState(listen ? false : known?.more ?? false);
+  const { canSettings } = useSession();
+  // What the administrator last saw is kept for the administrator only: a family member who
+  // signs in later in the same tab must not see it, not even for a moment.
+  const seed = listen || !canSettings ? null : known;
+  const [obs, setObs] = useState<ObserverStatus | null>(seed?.obs ?? null);
+  const [cmds, setCmds] = useState<Command[] | null>(listen ? [] : seed?.cmds ?? null);
+  const [runs, setRuns] = useState<TakeoverRun[]>(seed?.runs ?? []);
+  const [more, setMore] = useState(seed?.more ?? false);
   const [activeSources, setActiveSources] = useState<LayerName[] | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [card, setCard] = useState<Scene | null>(null);
@@ -193,7 +197,6 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const log = useRef<HTMLDivElement>(null);
   const raft = useRef<HTMLDivElement>(null);
 
-  const { canSettings } = useSession();
   // 定时刷新和播放引起的刷新会叠在一起；只用最后发出的那次，先发后到的丢掉。
   const asked = useRef(0);
   useEffect(() => { asked.current = 0; return () => { asked.current = -1; }; }, []);
@@ -202,8 +205,12 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     if (!canSettings) {
       // 同一个标签页里先登过管理员：别把留下的听歌状态和记录给家人看。
       known = null;
+      ++asked.current; // an answer still on its way was asked for the administrator
       setObs(null);
       setCmds([]);
+      setRuns([]);
+      setMore(false);
+      setCard(null);
       return;
     }
     const mine = ++asked.current;

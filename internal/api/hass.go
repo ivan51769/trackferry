@@ -557,7 +557,7 @@ func (s *Server) haAnnounce(w http.ResponseWriter, r *http.Request) {
 			s.pushFailed(w, err)
 			return
 		}
-		s.playOver(ctx, w, r, haOwner, "播报", devs, b, in, func(store.Device) int { return volume })
+		s.playOver(ctx, w, r, haOwner, "播报", devs, b, in, clipVolume{set: volume})
 		return
 	}
 	rc := http.NewResponseController(w)
@@ -578,7 +578,7 @@ func (s *Server) haAnnounce(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnsupportedMediaType, "not_audio", "这不是能识别的音频")
 		return
 	}
-	s.playOver(r.Context(), w, r, haOwner, "播报", devs, b, in, func(store.Device) int { return volume })
+	s.playOver(r.Context(), w, r, haOwner, "播报", devs, b, in, clipVolume{set: volume})
 }
 
 func (s *Server) haJob(w http.ResponseWriter, r *http.Request) {

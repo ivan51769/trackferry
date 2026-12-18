@@ -68,7 +68,10 @@ import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
 import com.trackferry.nativeapp.voice.AnnounceSpeaker
 import com.trackferry.nativeapp.voice.announceServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -104,6 +107,9 @@ internal data class PushConfig(
 
 private const val DAY = 24 * 60
 private const val STEP = 15
+
+/** 推送设置的写入不跟着卡片走：改完立刻返回或滚走，等手停的那一笔照样写进去。 */
+private val pushSaves = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
 internal fun clockMinutes(t: String): Int = t.split(":").let { (it[0].toIntOrNull() ?: 0) * 60 + (it.getOrNull(1)?.toIntOrNull() ?: 0) }
 internal fun clockText(m: Int): String = ((m % DAY + DAY) % DAY).let { "%02d:%02d".format(it / 60, it % 60) }
@@ -174,11 +180,15 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
             return done()
         }
         val mine = ++turn
-        saving = scope.launch {
+        saving = pushSaves.launch {
             delay(wait)
             writing.withLock {
                 if (mine != turn) return@withLock
-                AdminApiHelper.requestJson(app, "PUT", "/api/push/settings", next.json()).onSuccess { if (mine == turn) take(PushConfig.of(it)); done() }.onFailure {
+                AdminApiHelper.requestJson(app, "PUT", "/api/push/settings", next.json()).onSuccess {
+                    // 存成功的都是服务端现在的样子：后面那次失败要退回这里
+                    if (mine == turn) take(PushConfig.of(it)) else status = PushConfig.of(it)
+                    done()
+                }.onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
                     if (mine == turn) {
                         error = it.message.orEmpty()

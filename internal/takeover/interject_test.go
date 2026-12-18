@@ -184,3 +184,75 @@ func TestStopDuringAnAnnouncementOverASong(t *testing.T) {
 		t.Fatal(starts, e.Playing("d1"))
 	}
 }
+
+// Two clips under a cap of 20 on a speaker at 30, the second asked for while the first plays:
+// both play at 20, and the speaker is at 30 after.
+func TestInterjectCapHoldsForAClipThatWaited(t *testing.T) {
+	e, sp, _ := quick(t)
+	sp.playing = ""
+	sp.mu.Lock()
+	sp.volume = 30
+	sp.mu.Unlock()
+	ctx := context.Background()
+	var during [2]int
+	done := make(chan error, 1)
+	first := clipFor(150*time.Millisecond, 0)
+	first.MaxVolume = 20
+	first.Started = func() {
+		during[0] = volumeOf(sp)
+		second := clipFor(50*time.Millisecond, 0)
+		second.MaxVolume = 20
+		second.Started = func() { during[1] = volumeOf(sp) }
+		go func() { _, err := e.Interject(ctx, "d1", "LX06", second); done <- err }()
+	}
+	if _, err := e.Interject(ctx, "d1", "LX06", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if during != [2]int{20, 20} || volumeOf(sp) != 30 {
+		t.Fatalf("volume %v during, %d after", during, volumeOf(sp))
+	}
+}
+
+// A muted speaker is muted again after a clip, whatever volume was known before.
+func TestInterjectKeepsAMutedSpeakerMuted(t *testing.T) {
+	e, sp, _ := quick(t)
+	sp.playing = ""
+	e.know("d1", 40)
+	sp.mu.Lock()
+	sp.volume = 0
+	sp.mu.Unlock()
+	during := -1
+	c := clipFor(50*time.Millisecond, 20)
+	c.Started = func() { during = volumeOf(sp) }
+	if _, err := e.Interject(context.Background(), "d1", "LX06", c); err != nil {
+		t.Fatal(err)
+	}
+	if during != 20 || volumeOf(sp) != 0 {
+		t.Fatalf("volume %d during, %d after", during, volumeOf(sp))
+	}
+}
+
+// A clip waiting for the one before it is let go at once when it is cancelled.
+func TestCancelledClipStopsWaiting(t *testing.T) {
+	e, sp, _ := quick(t)
+	sp.playing = ""
+	ctx := context.Background()
+	started := make(chan struct{})
+	first := clipFor(time.Second, 0)
+	first.Started = func() { close(started) }
+	go e.Interject(ctx, "d1", "LX06", first)
+	<-started
+	c, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	at := time.Now()
+	if _, err := e.Interject(c, "d1", "LX06", clipFor(50*time.Millisecond, 0)); !errors.Is(err, ErrClipCancelled) {
+		t.Fatal(err)
+	}
+	if waited := time.Since(at); waited > 500*time.Millisecond {
+		t.Fatalf("waited %v for the clip before", waited)
+	}
+	e.Press(ctx, "d1", ControlStop)
+}

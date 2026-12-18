@@ -29,6 +29,8 @@ func listError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "no_song", err.Error())
 	case errors.Is(err, lists.ErrOnline) || errors.Is(err, lists.ErrNotLinked) || errors.Is(err, lists.ErrReadOnly):
 		writeError(w, http.StatusConflict, "lists_home", err.Error())
+	case errors.Is(err, lists.ErrAmbiguousList):
+		writeError(w, http.StatusConflict, "ambiguous_list", err.Error())
 	case lists.IsReadOnly(err) || errors.Is(err, library.ErrPlaylistDelete):
 		writeError(w, http.StatusConflict, "read_only", err.Error())
 	case errors.Is(err, lists.ErrNoCharts):
@@ -491,7 +493,9 @@ func (s *Server) listDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Store != nil {
-		_ = s.Store.DeleteListManagers(r.Context(), listID)
+		for _, id := range s.Lists.ListAliases(r.Context(), listID) {
+			_ = s.Store.DeleteListManagers(r.Context(), id)
+		}
 	}
 	if err := s.Store.SetListCover(r.Context(), listID, nil); err != nil {
 		s.Log.Warn("歌单　未能清除自定义封面", "原因", err)

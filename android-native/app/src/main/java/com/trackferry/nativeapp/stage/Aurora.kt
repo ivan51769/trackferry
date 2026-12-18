@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -410,8 +411,10 @@ fun AuroraRim(modifier: Modifier = Modifier, mood: AuroraMood, level: () -> Floa
     }
     val light = remember { Light(2f, show = 0f) }
     val run = remember { floatArrayOf(0f) }
+    // 关掉后淡没了就停帧，换了状态再接着走
+    var faded by remember { mutableStateOf(false) }
     // 低版本逐像素算位图，和光球一样每秒 25 帧就够
-    val frame = frames(true, if (painter is BitmapRim) 40_000_000L else 0L) { dt ->
+    val frame = frames(!(faded && mood == AuroraMood.Off), if (painter is BitmapRim) 40_000_000L else 0L) { dt ->
         val want = if (mood == AuroraMood.Live || mood == AuroraMood.Cancel) max(0.12f, level()) else 0f
         light.level = near(light.level, want, if (want > light.level) 16f else 5f, dt)
         light.heat = near(light.heat, if (mood == AuroraMood.Cancel) 1f else 0f, 9f, dt)
@@ -419,6 +422,7 @@ fun AuroraRim(modifier: Modifier = Modifier, mood: AuroraMood, level: () -> Floa
         run[0] = min(1f, run[0] + dt / 0.85f)
         light.show = 1 - (1 - run[0]).pow(2)
         light.t += dt * (1 + light.level)
+        faded = mood == AuroraMood.Off && light.glow < 0.004f
     }
     Canvas(modifier.fillMaxSize()) {
         frame

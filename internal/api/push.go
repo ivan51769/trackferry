@@ -306,33 +306,17 @@ func (s *Server) pushOver(w http.ResponseWriter, r *http.Request, from *outside.
 		s.pushFailed(w, err)
 		return
 	}
-	s.playOver(ctx, w, r, pushOwner, "插播", devs, b, in, func(d store.Device) int {
-		if c.MaxVolume == 0 || volume > 0 {
-			if c.MaxVolume > 0 {
-				return min(volume, c.MaxVolume)
-			}
-			return volume
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		p, err := s.Engine.SpeakerStatus(ctx, d.DeviceID)
-		if err != nil {
-			p, err = s.Engine.SpeakerStatus(ctx, d.DeviceID)
-		}
-		switch {
-		case err != nil:
-			// Not known: leave it as it is rather than turn a quiet speaker up to the cap.
-			s.Log.Warn("推送　没读到音量，按音箱原音量插播", "音箱", firstNonEmpty(d.Alias, d.Name), "原因", err)
-			return 0
-		case p.Volume > c.MaxVolume:
-			return c.MaxVolume
-		}
-		return 0
-	})
+	// The cap is applied by the speaker's own turn: a clip still playing there has its volume on
+	// now, and the volume it puts back is the one to compare.
+	v := clipVolume{set: volume, most: c.MaxVolume}
+	if c.MaxVolume > 0 && volume > c.MaxVolume {
+		v.set = c.MaxVolume
+	}
+	s.playOver(ctx, w, r, pushOwner, "插播", devs, b, in, v)
 }
 
 // playOver plays audio that is here already over what is on.
-func (s *Server) playOver(ctx context.Context, w http.ResponseWriter, r *http.Request, owner int64, what string, devs []store.Device, b []byte, in outside.Info, volume func(store.Device) int) {
+func (s *Server) playOver(ctx context.Context, w http.ResponseWriter, r *http.Request, owner int64, what string, devs []store.Device, b []byte, in outside.Info, volume clipVolume) {
 	if in.Duration > pushLongest { // known already: do not spend a conversion on it
 		writeError(w, http.StatusRequestEntityTooLarge, "too_long", "插播最长 3 分钟，更长的用 play")
 		return

@@ -852,6 +852,11 @@ func (d *Dispatcher) PlayLink(ctx context.Context, dev store.Device, title strin
 		Song: &store.Song{Title: title, DurationMS: h.Duration.Milliseconds()}})
 	if err != nil {
 		tr.Done("没能开始")
+		return run, err
 	}
+	// What plays now is no song of the lists: "收藏这首" must not reach the one before it.
+	d.mu.Lock()
+	delete(d.last, dev.DeviceID)
+	d.mu.Unlock()
 	return run, err
 }

@@ -80,15 +80,23 @@ export function AnnounceSheet({ onClose }: { onClose: () => void }) {
     }
   }, [giveUp, shut]);
 
+  // The microphone is asked for only once the speakers are known to take a voice: where they
+  // cannot, its light never comes on.
+  const usable = !!list && !list.unavailable;
+  const can = useRef(false);
+  can.current = usable;
   useEffect(() => {
     alive.current = true;
     void load();
-    void open();
     // The light of the microphone does not stay on behind another app.
-    const seen = () => { if (document.hidden) { giveUp(); shut(); } else if (!mic.current) void open(); };
+    const seen = () => { if (document.hidden) { giveUp(); shut(); } else if (!mic.current && can.current) void open(); };
     document.addEventListener('visibilitychange', seen);
     return () => { alive.current = false; document.removeEventListener('visibilitychange', seen); giveUp(); shut(); };
   }, [load, open, giveUp, shut]);
+  useEffect(() => {
+    if (!usable) { giveUp(); shut(); return; }
+    if (!mic.current && !document.hidden) void open();
+  }, [usable, open, giveUp, shut]);
 
   // How it goes on the speakers.
   useEffect(() => {
@@ -117,7 +125,7 @@ export function AnnounceSheet({ onClose }: { onClose: () => void }) {
     mic.current.begin(loud); // and what was kept from before the press has it in
     buzz(14);
     setFloor(top.current?.offsetHeight ?? 0);
-    setJob(null); setSaid(null); setAway(false);
+    setSaid(null); setAway(false); // the job before keeps its stop until a new one is taken
     setLeft(list?.max_seconds ?? 60);
     setPhase('live');
   };

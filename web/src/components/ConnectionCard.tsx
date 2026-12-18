@@ -27,7 +27,10 @@ function installed() {
  */
 function PageStays({ net }: { net: NetworkState }) {
   const [copied, setCopied] = useState(false);
-  const home = net.home_url, away = net.away_url;
+  // The away address a page can be opened with: while a new one waits to be verified, the one
+  // still in use; one that only lets speakers fetch songs is no address for a page.
+  const home = net.home_url;
+  const away = net.away_in_use || (net.away_verified && net.away_client_ok ? net.away_url : '');
   if (!home || !away) return null;
   // One name for both (the router at home answers with the NAS): the page works everywhere.
   if (hostOf(home) === hostOf(away)) return null;

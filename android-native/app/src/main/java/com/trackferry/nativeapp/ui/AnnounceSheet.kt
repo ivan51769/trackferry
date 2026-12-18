@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,7 +157,7 @@ internal fun AnnounceSheet(onClose: () -> Unit) {
     val main = remember { Handler(Looper.getMainLooper()) }
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     fun open() {
-        if (model.voice != null) return
+        if (model.voice != null || !model.usable) return
         var mine: VoiceRecorder? = null
         // 只认这一个录音器的失麦：迟到的旧回调不能把新开的关掉
         mine = VoiceRecorder.open { main.post { if (model.voice === mine) model.shut(AnnounceModel.Trouble.Busy) } }
@@ -172,12 +173,11 @@ internal fun AnnounceSheet(onClose: () -> Unit) {
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         model.load()
-        if (!granted()) ask.launch(Manifest.permission.RECORD_AUDIO)
         // 到了后台就放开麦克风，回来再打开
         val watch = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) model.shut(model.trouble)
-            if (event == Lifecycle.Event.ON_START) {
-                // 回来时重新看权限：在系统设置里收回了就明说，不卡在“正在打开麦克风”
+            // 回来时重新看权限：在系统设置里收回了就明说，不卡在“正在打开麦克风”
+            if (event == Lifecycle.Event.ON_START && model.usable) {
                 if (granted()) open() else {
                     refused = true
                     model.trouble = AnnounceModel.Trouble.Denied
@@ -189,6 +189,11 @@ internal fun AnnounceSheet(onClose: () -> Unit) {
             owner.lifecycle.removeObserver(watch)
             model.shut()
         }
+    }
+    // 先知道音箱能不能传声，再要麦克风权限、打开麦克风
+    LaunchedEffect(model.usable) {
+        if (!model.usable) return@LaunchedEffect
+        if (granted()) open() else if (!refused) ask.launch(Manifest.permission.RECORD_AUDIO)
     }
     val close = { if (model.phase == AnnounceModel.Phase.Live) model.finish(drop = true) else onClose() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

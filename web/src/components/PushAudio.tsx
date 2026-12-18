@@ -78,7 +78,9 @@ export function PushAudioCard({ onLight }: { onLight: (l: Light) => void }) {
         waiting.current = null;
         queue.current = queue.current.then(() => {
           if (mine !== turn.current) return done(false);
-          return api.setPush(next).then((s) => { if (mine === turn.current) take(s); done(true); }, (e: ApiError) => {
+          // Every answer that saved is what the server has now, even one a newer draft passed:
+          // a later failure falls back to it, not to what was there before it.
+          return api.setPush(next).then((s) => { if (mine === turn.current) take(s); else { last.current = s; setSt(s); } done(true); }, (e: ApiError) => {
             if (mine === turn.current) {
               setError(e.message);
               if (last.current) setForm(clean(last.current));

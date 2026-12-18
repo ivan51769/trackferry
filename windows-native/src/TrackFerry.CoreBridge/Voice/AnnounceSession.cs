@@ -117,11 +117,15 @@ public sealed class AnnounceSession(ITrackFerryApiClient api, AnnounceKept kept,
     public void Flip(string id) => Set(Own with { Off = Own.Off.Contains(id) ? Own.Off.Where(x => x != id).ToArray() : [.. Own.Off, id] });
     public void FlipAll() => Set(Own with { Off = On.Count == Speakers.Count ? Speakers.Select(s => s.Id).ToArray() : [] });
 
+    /// <summary>音箱能收传声：这时才去开麦克风，不能传声时麦克风的灯不亮。</summary>
+    public bool Usable => Targets is { Unavailable.Length: 0 };
+
     public async Task LoadAsync()
     {
         var (targets, error) = await api.GetAnnounceTargetsAsync();
         if (targets is not null) Targets = targets;
         else Say(error, true);
+        if (!Usable) Shut(Trouble);
         Tell();
     }
 
@@ -163,9 +167,7 @@ public sealed class AnnounceSession(ITrackFerryApiClient api, AnnounceKept kept,
         _pressed = _now();
         _paused = pauseOwn?.Invoke() ?? false;
         Voice.Begin(_paused);
-        _watch++;
-        Job = null;
-        Say(null);
+        Say(null); // 上一段的停止按钮留着，等新的一段真发出去才换
         Away = false;
         _left = Most;
         Phase = AnnouncePhase.Live;

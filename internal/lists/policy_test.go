@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +310,48 @@ func TestDeleteServerPlaylist(t *testing.T) {
 	}
 	if err := s.Delete(ctx, "feiniu~commute"); err != nil || len(first.deleted) != 1 || first.deleted[0] != "commute" {
 		t.Fatalf("delete: %v %v", err, first.deleted)
+	}
+}
+
+// Two servers hold a playlist with the same ID. A bare ID names the playlist of whichever server
+// is first now; once the order changed after the playlist was opened, it must not delete the
+// other server's playlist.
+func TestDeleteBareIDRefusesWhenTwoServersShareIt(t *testing.T) {
+	ctx := context.Background()
+	s := service(t, nil)
+	s.home = HomeServer
+	feiniu := &deletingLibrary{writableLibrary: writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindFeiniu}}}
+	jellyfin := &deletingLibrary{writableLibrary: writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindJellyfin}}}
+	s.Lib.Servers = []library.Server{feiniu, jellyfin}
+	if err := s.St.SetSetting(ctx, library.SettingOrder, "jellyfin,feiniu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "commute"); !errors.Is(err, ErrAmbiguousList) || len(feiniu.deleted)+len(jellyfin.deleted) != 0 {
+		t.Fatalf("bare id: %v, feiniu %v jellyfin %v", err, feiniu.deleted, jellyfin.deleted)
+	}
+	if err := s.Delete(ctx, "feiniu~commute"); err != nil || len(feiniu.deleted) != 1 || len(jellyfin.deleted) != 0 {
+		t.Fatalf("named id: %v, feiniu %v jellyfin %v", err, feiniu.deleted, jellyfin.deleted)
+	}
+}
+
+func TestListAliases(t *testing.T) {
+	ctx := context.Background()
+	s := service(t, nil)
+	s.Lib.Servers = []library.Server{
+		&writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindFeiniu}},
+		&writableLibrary{playlistLibrary: playlistLibrary{kind: library.KindJellyfin}},
+	}
+	if err := s.St.SetSetting(ctx, library.SettingOrder, "feiniu,jellyfin"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"commute":          "feiniu~commute commute",
+		"feiniu~commute":   "feiniu~commute commute",
+		"jellyfin~commute": "jellyfin~commute",
+		"local:3":          "local:3",
+	} {
+		if got := strings.Join(s.ListAliases(ctx, id), " "); got != want {
+			t.Fatalf("%s: %q, want %q", id, got, want)
+		}
 	}
 }

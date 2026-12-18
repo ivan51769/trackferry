@@ -240,7 +240,11 @@ internal class AnnounceModel(
 
     fun show(targets: AnnounceTargets) {
         list = targets
+        if (!usable) shut(trouble)
     }
+
+    /** 音箱能收传声：这时才去要麦克风，不能传声时麦克风的灯不亮。 */
+    val usable get() = list?.unavailable?.isEmpty() == true
 
     fun load() {
         scope.launch { runCatching { server.targets() }.onSuccess(::show).onFailure { say(it.message, true) } }
@@ -272,9 +276,7 @@ internal class AnnounceModel(
         paused = pauseOwn()
         v.begin(fresh = paused)
         tick(true)
-        watcher?.cancel()
-        job = null
-        say(null)
+        say(null) // 上一段的停止按钮留着，等新的一段真发出去才换
         away = false
         left = most
         phase = Phase.Live
@@ -319,6 +321,7 @@ internal class AnnounceModel(
                 withContext(NonCancellable) {
                     delay(140) // 最后一个字的尾音
                     val wav = withContext(work) { v.end() }
+                    if (v !== voice) v.close() // 面板已关：录好的声音在手里，麦克风这就放开
                     goOn()
                     runCatching { withContext(work) { server.send(wav, to, own.volume, own.chime) } }
                         .onSuccess { if (round == rounds) { job = it; watch(it.id) } }

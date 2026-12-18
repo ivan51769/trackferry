@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,19 +94,26 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
     LaunchedEffect(sweep) {
         val pin = saved?.server?.pin ?: return@LaunchedEffect
         reach.clear()
+        // Both are asked at once, but only one is taken, once: home before away, so an away answer
+        // that comes in later never replaces the direct line at home.
         kotlinx.coroutines.coroutineScope {
-            routes.forEach { r ->
-                launch {
+            val answers = routes.map { r ->
+                async {
                     val key = r.address.toString()
                     reach[key] = Reach.Asking
                     val at = android.os.SystemClock.elapsedRealtime()
-                    reach[key] = try {
-                        val server = withContext(Dispatchers.IO) { TvClient.probe(r.address, pin, r.web) }
-                        onPaired(saved.copy(server = server, alternate = routes.firstOrNull { it.address != r.address }))
-                        Reach.Up(android.os.SystemClock.elapsedRealtime() - at)
+                    try {
+                        withContext(Dispatchers.IO) { TvClient.probe(r.address, pin, r.web) }
+                            .also { reach[key] = Reach.Up(android.os.SystemClock.elapsedRealtime() - at) }
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { Reach.Down(e.tvMessage("连不上")) }
+                    catch (e: Exception) { reach[key] = Reach.Down(e.tvMessage("连不上")); null }
                 }
+            }
+            for ((i, answer) in answers.withIndex()) {
+                val server = answer.await() ?: continue
+                val r = routes[i]
+                onPaired(saved.copy(server = server, alternate = routes.firstOrNull { it.address != r.address }))
+                break
             }
         }
     }

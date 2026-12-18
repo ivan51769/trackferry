@@ -12,10 +12,13 @@ import (
 type Clip struct {
 	Track   Track // URL, the other route's URL, Fetched, Restarted; Length includes the silence at its end
 	AudioID string
-	Volume  int                   // while it plays; 0 leaves the speaker's own
-	Ready   func(context.Context) // called right before the push, so that several speakers start together; optional
-	Started func()                // the speaker came for it; optional
-	Over    func()                // it is over: what the speaker still asks for is to be silence; optional
+	Volume  int // while it plays; 0 leaves the speaker's own
+	// MaxVolume turns the speaker's own volume down to it for the clip, when it is louder; 0
+	// leaves it. It is looked at on the speaker's turn, so a clip before it cannot mislead it.
+	MaxVolume int
+	Ready     func(context.Context) // called right before the push, so that several speakers start together; optional
+	Started   func()                // the speaker came for it; optional
+	Over      func()                // it is over: what the speaker still asks for is to be silence; optional
 	// Fresh gives the clip anew for another try (a new address, Fetched and Over): the last
 	// try's Over has silenced its own. Optional; without it a try is not repeated once pushed.
 	Fresh func() (Track, func(), error)
@@ -71,8 +74,13 @@ const (
 // cannot be told to go back to it. It returns once the clip is over.
 func (e *Engine) Interject(ctx context.Context, dev, hardware string, c Clip) (ClipResult, error) {
 	d := e.device(dev)
-	d.airing.Lock()
-	defer d.airing.Unlock()
+	// Waiting for the clip before this one gives up as soon as this one is cancelled.
+	select {
+	case d.airing <- struct{}{}:
+	case <-ctx.Done():
+		return ClipResult{}, ErrClipCancelled
+	}
+	defer func() { <-d.airing }()
 	pushed := false
 	for try := range 4 {
 		if ctx.Err() != nil {
@@ -172,7 +180,7 @@ func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, 
 	// Quiet first: the song must not be heard at the announcement's volume.
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); e.halt(ctx, dev) }()
-	defer e.volumeFor(ctx, dev, c.Volume, stopped, replaced)()
+	defer e.volumeFor(ctx, dev, c.Volume, c.MaxVolume, stopped, replaced)()
 	<-stopped
 	if c.Ready != nil {
 		c.Ready(x.ctx)
@@ -288,31 +296,49 @@ func (e *Engine) offer(ctx context.Context, x interjection, dev, hardware string
 }
 
 // volumeFor sets a speaker's volume for an announcement once it is silent, and returns what puts
-// the old one back. The volume to come back to is stored, as it is for a mute.
-func (e *Engine) volumeFor(ctx context.Context, dev string, want int, silent <-chan struct{}, replaced func() bool) func() {
+// the old one back. The volume to come back to is stored, as it is for a mute. With no volume
+// asked for, most turns a louder speaker down to it.
+func (e *Engine) volumeFor(ctx context.Context, dev string, want, most int, silent <-chan struct{}, replaced func() bool) func() {
 	bg := context.WithoutCancel(ctx)
 	back, pending, err := e.st.PendingVolume(bg, dev)
 	if err != nil {
 		return func() {}
 	}
 	if !pending {
-		if want <= 0 {
+		if want <= 0 && most <= 0 {
 			return func() {}
 		}
-		back = e.volume(dev)
-		if p, err := e.sp.PlayStatus(ctx, dev); err == nil && p.Volume > 0 {
+		// 0 is a speaker that was muted: it is muted again after. -1 is a volume not reported.
+		back = -1
+		if p, err := e.sp.PlayStatus(ctx, dev); err == nil && p.Volume >= 0 {
 			back = p.Volume
+		} else if v := e.volume(dev); v > 0 {
+			back = v
 		}
-		if back <= 0 || back == want || e.st.SetPendingVolume(bg, dev, back, e.now()) != nil {
+		if want <= 0 && back > most {
+			want = most
+		}
+		if back < 0 || want <= 0 || back == want || e.st.SetPendingVolume(bg, dev, back, e.now()) != nil {
 			return func() {}
+		}
+	} else if want <= 0 {
+		want = back // muted by a song that did not get to start
+		if most > 0 && want > most {
+			want = most
 		}
 	}
 	if want <= 0 {
-		want = back // muted by a song that did not get to start
+		return func() { // a speaker muted on purpose stays so
+			if !replaced() {
+				e.putBack(dev, back)
+			}
+		}
 	}
 	e.touch(dev)
 	<-silent
-	e.sp.SetVolume(ctx, dev, want)
+	if e.sp.SetVolume(ctx, dev, want) != nil && ctx.Err() == nil {
+		e.sp.SetVolume(ctx, dev, want)
+	}
 	return func() {
 		if !replaced() { // else the newer run finds the stored volume and restores it
 			e.putBack(dev, back)

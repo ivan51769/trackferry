@@ -50,7 +50,18 @@ public sealed class AuroraView : UserControl
         Unloaded += (_, _) => Halt();
     }
 
-    internal AnnounceMood Mood { get; set; }
+    /// <summary>边光关掉、淡没以后停帧；换了状态再接着走。</summary>
+    internal AnnounceMood Mood
+    {
+        get => _mood;
+        set
+        {
+            if (_mood == value) return;
+            _mood = value;
+            if (IsLoaded) Run();
+        }
+    }
+    private AnnounceMood _mood;
     internal Func<float>? Heard { get; set; }
 
     /// <summary>被别的内容盖住时停下来，省电。</summary>
@@ -93,6 +104,7 @@ public sealed class AuroraView : UserControl
         _light.Step((float)step, Mood, Heard?.Invoke() ?? 0, _still);
         // 画面和上一帧一样（减少动态效果，或已经停稳）、边光已经淡没了：不重画，省下逐像素计算
         var look = (_light.T, _light.Level, _light.Heat, _light.Dim, _light.Show, _light.Glow, _light.Day, ActualWidth, ActualHeight);
+        if (_rim && _mood == AnnounceMood.Off && _light.Glow < .004f && _drawn.Glow < .004f) { Halt(); return; }
         if (look == _drawn || (_rim && _light.Glow < .004f && _drawn.Glow < .004f)) return;
         _drawn = look;
         _canvas.Invalidate();

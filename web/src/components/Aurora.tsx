@@ -5,16 +5,19 @@ import { brush, ORB, RIM, type Brush, type Mood } from '../voice/aurora';
 const light = () => document.documentElement.dataset.theme === 'light' ? 1 : 0;
 
 /** Runs a frame loop while the canvas can be seen; returns how to stop it. */
-function loop(c: HTMLCanvasElement, each: (dt: number) => void) {
-  let frame = 0, last = 0, seen = true;
-  const draw = (ms: number) => { frame = 0; const dt = Math.min(0.05, last ? (ms - last) / 1000 : 0.016); last = ms; each(dt); run(); };
-  const run = () => { if (!frame && seen && !document.hidden) frame = requestAnimationFrame(draw); };
+/** Runs each with every frame while it is seen. each returning false sleeps the loop: no frame is
+ * asked for until wake. */
+function loop(c: HTMLCanvasElement, each: (dt: number) => boolean | void) {
+  let frame = 0, last = 0, seen = true, asleep = false;
+  const draw = (ms: number) => { frame = 0; const dt = Math.min(0.05, last ? (ms - last) / 1000 : 0.016); last = ms; asleep = each(dt) === false; run(); };
+  const run = () => { if (!frame && seen && !asleep && !document.hidden) frame = requestAnimationFrame(draw); };
   const look = new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; last = 0; run(); });
   look.observe(c);
   const back = () => { last = 0; run(); };
   document.addEventListener('visibilitychange', back);
   run();
-  return () => { seen = false; cancelAnimationFrame(frame); look.disconnect(); document.removeEventListener('visibilitychange', back); };
+  const stop = () => { seen = false; cancelAnimationFrame(frame); look.disconnect(); document.removeEventListener('visibilitychange', back); };
+  return Object.assign(stop, { wake: () => { if (asleep) { asleep = false; last = 0; run(); } } });
 }
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const near = (a: number, b: number, speed: number, dt: number) => a + (b - a) * Math.min(1, dt * speed);
@@ -60,6 +63,8 @@ export function Rim({ mood, level }: { mood: Mood; level: () => number }) {
   const at = useRef<HTMLDivElement>(null);
   const now = useRef({ mood, level });
   now.current = { mood, level };
+  const wake = useRef(() => {});
+  useEffect(() => { wake.current(); }, [mood]);
   useEffect(() => {
     const c = document.createElement('canvas');
     let b: Brush | null = brush(c, RIM);
@@ -81,12 +86,15 @@ export function Rim({ mood, level }: { mood: Mood; level: () => number }) {
       show = Math.min(1, show + dt / 0.85);
       t += still() ? 0 : dt * (1 + lv);
       c.style.opacity = glow.toFixed(3);
+      // Faded out for good: no more frames until the mood changes.
+      if (glow < 0.004 && m === 'off') { c.style.opacity = '0'; return false; }
       // Faded out, or nothing moves (reduced motion): the last frame stands.
       if (glow < 0.004 || !fresh(t, lv, heat, show, innerWidth, innerHeight)) return;
       b!.set({ t, level: lv, heat, show: 1 - (1 - show) ** 2 });
       b!.paint();
     });
-    return () => { stop(); removeEventListener('resize', fit); b?.end(); b = null; c.remove(); };
+    wake.current = stop.wake;
+    return () => { wake.current = () => {}; stop(); removeEventListener('resize', fit); b?.end(); b = null; c.remove(); };
   }, []);
   return createPortal(<div ref={at} className="rim" popover="manual" aria-hidden="true" />, document.body);
 }

@@ -347,6 +347,7 @@ class TrackFerryCard extends HTMLElement {
     this.stack = [];          // the folders opened in the library, the last on top
     this.pages = new Map();   // folder id → what Home Assistant gave
     this.thumbs = new Map();  // the picture a folder had where it was opened
+    this.broken = new Map();  // folder id → why it did not open; tried again only by a press
     this.lyricsKey = '';
     this.line = -1;
     this.onVisibility = () => this.tick();
@@ -416,6 +417,8 @@ class TrackFerryCard extends HTMLElement {
     this.lookedAt = Date.now();
     this.update();
     if (this.tab === 'say') this.renderSay();
+    else if (this.tab === 'search') this.renderSearch(); // it said "update TrackFerry" before it knew
+    else if (this.tab === 'library' && !this.pages.has(this.stack.at(-1)?.id ?? '')) this.renderLibrary();
   }
 
   shown() {
@@ -580,8 +583,9 @@ class TrackFerryCard extends HTMLElement {
     if (id !== this.showing) {
       this.showing = id;
       this.sliding = false;
-      if (this.tab === 'search' && this.found) this.renderSearch();
+      if (this.tab === 'search') this.renderSearch();
       if (this.tab === 'say') this.renderSay();
+      if (this.tab === 'library' && !this.pages.has(this.stack.at(-1)?.id ?? '')) this.renderLibrary();
     }
     const a = state.attributes;
     const card = this.$('.card');
@@ -921,9 +925,10 @@ class TrackFerryCard extends HTMLElement {
     const what = { media_content_id: item.media_content_id, media_content_type: item.media_content_type };
     if (enqueue) what.enqueue = enqueue;
     const [name] = this.split(item);
-    await this.service('media_player', 'play_media', what,
+    const ok = await this.service('media_player', 'play_media', what,
       enqueue === 'next' ? `《${name}》排在下一首` : enqueue === 'add' ? `《${name}》加到了最后` : null);
-    if (!enqueue && !this.$('.card').classList.contains('wide')) setTimeout(() => this.go('now'), 280);
+    // A song that did not start keeps the list where it was, with what went wrong on it.
+    if (ok && !enqueue && !this.$('.card').classList.contains('wide')) setTimeout(() => this.go('now'), 280);
   }
 
   // Library
@@ -931,7 +936,10 @@ class TrackFerryCard extends HTMLElement {
   async open(id, type, title) {
     const key = id ?? '';
     if (!this.pages.has(key)) {
+      // Browsing asks a speaker: none is known yet, so wait for them (loadSpeakers draws again).
+      if (!this.entityId()) { this.renderLibrary(true); return; }
       const asked = this.opening = key;
+      this.broken.delete(key);
       this.renderLibrary(true);
       try {
         const page = await this._hass.callWS({
@@ -943,6 +951,7 @@ class TrackFerryCard extends HTMLElement {
         if (asked === this.opening) {
           this.toast(error?.message || '打不开这一项', true);
           if (id && this.stack.at(-1)?.id === id) this.stack.pop();
+          else this.broken.set(key, error?.message || '打不开曲库'); // asked again only by a press
         }
       }
       if (asked !== this.opening) return;
@@ -955,7 +964,8 @@ class TrackFerryCard extends HTMLElement {
     const top = this.stack.at(-1);
     const key = top?.id ?? '';
     const page = this.pages.get(key);
-    if (!page && !loading) { this.open(top?.id, top?.type, top?.title); return; }
+    const broken = !page && !loading && this.broken.get(key);
+    if (!page && !loading && !broken) { this.open(top?.id, top?.type, top?.title); return; }
     // A list with a picture gets a header of its own, like an album sleeve.
     const sleeve = page && this.stack.length && page.thumbnail && page.media_class !== 'directory';
     const count = page?.children?.length ? `${page.children.length + (page.not_shown || 0)} 首` : '';
@@ -965,7 +975,10 @@ class TrackFerryCard extends HTMLElement {
       h('div', { class: 'pane-title' }, sleeve ? null : h('h2', {}, top?.title ?? '曲库'), page && this.stack.length && !sleeve && page.children?.length ? h('p', {}, `${page.children.length + (page.not_shown || 0)} 项`) : null),
       page?.can_play && this.stack.length && !sleeve ? h('button', { class: 'play-all', type: 'button', html: `${icon('play')}播放`, onclick: () => this.play(page) }) : null);
     const body = h('div', { class: 'scroll' });
-    if (!page) body.append(...Array.from({ length: 5 }, () => h('div', { class: 'shimmer' })));
+    if (broken) {
+      body.append(h('p', { class: 'note' }, broken),
+        h('button', { class: 'play-all', type: 'button', onclick: () => this.open(top?.id, top?.type, top?.title) }, '再试一次'));
+    } else if (!page) body.append(...Array.from({ length: 5 }, () => h('div', { class: 'shimmer' })));
     else {
       if (sleeve) {
         body.append(h('div', { class: `detail ${page.media_class}` }, this.artOf(page, page.media_class === 'artist' ? 'person' : 'disc'),
@@ -1044,9 +1057,11 @@ class TrackFerryCard extends HTMLElement {
     const [title, who] = this.split(item);
     const actions = h('div', { class: 'acts' });
     if (item.can_play && item.media_content_id.startsWith(OURS) && this.can('enqueue')) {
-      actions.append(
-        h('button', { type: 'button', title: '下一首播放', 'aria-label': `下一首播放 ${title}`, html: icon('next_up'), onclick: (e) => { e.stopPropagation(); this.play(item, 'next'); } }),
-        h('button', { type: 'button', title: '加到最后', 'aria-label': `加到最后 ${title}`, html: icon('add_end'), onclick: (e) => { e.stopPropagation(); this.play(item, 'add'); } }));
+      actions.append(h('button', { type: 'button', title: '下一首播放', 'aria-label': `下一首播放 ${title}`, html: icon('next_up'), onclick: (e) => { e.stopPropagation(); this.play(item, 'next'); } }));
+      // Only a song of the library goes to the end of the list: TrackFerry turns an online one away.
+      if (/[?&]track=\d+/.test(item.media_content_id)) {
+        actions.append(h('button', { type: 'button', title: '加到最后', 'aria-label': `加到最后 ${title}`, html: icon('add_end'), onclick: (e) => { e.stopPropagation(); this.play(item, 'add'); } }));
+      }
     }
     return h('button', {
       class: 'row', type: 'button', 'data-id': item.media_content_id, disabled: !item.can_play && !item.can_expand,
@@ -1094,7 +1109,7 @@ class TrackFerryCard extends HTMLElement {
         const list = this.found.filter((c) => c.can_expand && c.media_class === cls);
         if (list.length) body.append(h('p', { class: 'section' }, label), h('div', { class: 'strip' }, list.map((c) => this.tile(c))));
       }
-    } else body.append(h('p', { class: 'note' }, this.can('search') ? '曲库和在线音源一起搜' : '这台音箱还不能搜索，请更新 TrackFerry'));
+    } else body.append(h('p', { class: 'note' }, !this.state() ? '正在找音箱' : this.can('search') ? '曲库和在线音源一起搜' : '这台音箱还不能搜索，请更新 TrackFerry'));
     this.$('.side').replaceChildren(h('div', { class: 'view' }, h('div', { class: 'pane-head root' }, h('div', { class: 'pane-title' }, h('h2', {}, '搜索'))), box, body));
     this.markPlaying();
     if (this.wantFocus) { input.focus(); this.wantFocus = false; }

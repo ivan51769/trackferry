@@ -112,7 +112,9 @@ public sealed class PushAudioPanel : UserControl
         }
         finally { _writing.Release(); }
         var (saved, error) = result;
-        if (mine != _turn || _later.IsEnabled) return; // 只认最后一次
+        // 存成功的都是服务端现在的样子：后面那次失败要退回这里，而不是更早的值
+        if (saved is not null) _kept = saved;
+        if (mine != _turn || _later.IsEnabled) return; // 界面只认最后一次
         if (saved is not null) { Take(saved); return; }
         Fail(error);
         if (_kept is not null) Take(_kept);

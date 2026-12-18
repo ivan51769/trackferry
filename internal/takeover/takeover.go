@@ -200,7 +200,7 @@ type device struct {
 	hands    chan struct{} // a button was pressed: what is on is what is wanted
 	seeks    chan seek
 	clips    chan interjection // announcements for the run that is on
-	airing   sync.Mutex        // one announcement at a time
+	airing   chan struct{}     // one announcement at a time: holds a token while one plays
 
 	vol     sync.Mutex // one mute at a time
 	quiets  int        // requests being decided on
@@ -346,7 +346,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (store.TakeoverRun, error
 	e.mu.Lock()
 	d := e.devs[req.DeviceID]
 	if d == nil {
-		d = &device{}
+		d = newDevice()
 		e.devs[req.DeviceID] = d
 	}
 	d.hold++
@@ -1169,7 +1169,7 @@ func (e *Engine) hold(dev string) func() {
 	defer e.mu.Unlock()
 	d := e.devs[dev]
 	if d == nil {
-		d = &device{}
+		d = newDevice()
 		e.devs[dev] = d
 	}
 	d.hold++
