@@ -325,13 +325,16 @@ func (c *client) lyrics(ctx context.Context, guid string) (string, error) {
 	if err := c.call(ctx, http.MethodGet, "/lyric/list", url.Values{"trackGUID": {guid}}, nil, &out); err != nil {
 		return "", err
 	}
-	best := ""
+	best, timed := "", false
 	for _, l := range out.List {
-		if l.GUID == out.Preferred && l.Content != "" {
+		if strings.TrimSpace(l.Content) == "" {
+			continue
+		}
+		if out.Preferred != "" && l.GUID == out.Preferred {
 			return l.Content, nil
 		}
-		if best == "" || l.LRC && !strings.Contains(best, "[0") {
-			best = l.Content
+		if best == "" || l.LRC && !timed {
+			best, timed = l.Content, l.LRC
 		}
 	}
 	return best, nil

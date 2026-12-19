@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"trackferry/internal/audio"
 )
 
 // apiVersion is what is asked for: 1.13 brought token sign-in, 1.16.1 is the last.
@@ -724,6 +726,21 @@ func (c *Client) Lyrics(ctx context.Context, s Song) (string, error) {
 		return "", nil
 	}
 	return strings.TrimSpace(r.Body.Lyrics.Value), nil
+}
+
+// PlaybackLyrics also checks tags when the optional lyrics APIs have no words.
+// Downloads already have the file, so their metadata lookup need not stream it again.
+func (c *Client) PlaybackLyrics(ctx context.Context, s Song) (string, error) {
+	text, err := c.Lyrics(ctx, s)
+	if text != "" || s.ID == "" {
+		return text, err
+	}
+	if err != nil && !isMiss(err) && !errors.Is(err, ErrNotSubsonic) && !errors.Is(err, ErrTooOld) {
+		return "", err
+	}
+	return audio.RemoteLyrics(ctx, s.Suffix, s.Size, func(ctx context.Context, rng string) (*http.Response, error) {
+		return c.Get(ctx, c.Original(s.ID), rng)
+	}), nil
 }
 
 // CoverArt is the address of a cover at size pixels.

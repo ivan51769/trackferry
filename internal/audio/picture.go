@@ -251,6 +251,12 @@ func Lyrics(p, ext string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return ReadLyrics(f, ext, fi.Size())
+}
+
+// ReadLyrics reads embedded lyrics from a local file or a seekable view of a remote song.
+// The reader starts at the beginning of the file.
+func ReadLyrics(f io.ReadSeeker, ext string, size int64) (string, error) {
 	switch ext {
 	case ".mp3":
 		var head [10]byte
@@ -331,7 +337,7 @@ func Lyrics(p, ext string) (string, error) {
 				return nil
 			})
 		}
-		walk(0, fi.Size(), 0)
+		walk(0, size, 0)
 		return out, nil
 	}
 	return "", nil

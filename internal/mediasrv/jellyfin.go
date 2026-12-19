@@ -516,11 +516,14 @@ func (j *Jellyfin) Cover(ctx context.Context, id, size string) (*http.Response, 
 	return image(resp)
 }
 
-// Lyrics reads what Jellyfin keeps of a song's lyrics, as LRC when they are timed. Emby keeps
-// lyrics as subtitles of the song, which are not read: other sources fill in.
+// Lyrics reads the song's own lyrics, as LRC when they are timed.
 func (j *Jellyfin) Lyrics(ctx context.Context, guid string) (string, error) {
 	if j.emby {
-		return "", nil
+		return j.embyLyrics(ctx, guid)
+	}
+	a, err := j.account()
+	if err != nil {
+		return "", err
 	}
 	var out struct {
 		Lyrics []struct {
@@ -528,22 +531,25 @@ func (j *Jellyfin) Lyrics(ctx context.Context, guid string) (string, error) {
 			Start *int64 `json:"Start"` // 100 ns
 		} `json:"Lyrics"`
 	}
-	err := j.do(ctx, http.MethodGet, "/Audio/"+url.PathEscape(guid)+"/Lyrics", nil, &out)
+	err = j.call(ctx, a, http.MethodGet, "/Audio/"+url.PathEscape(guid)+"/Lyrics", nil, nil, &out)
+	j.note(err)
 	var se statusError
-	if errors.As(err, &se) && se == http.StatusNotFound {
-		return "", nil
-	}
-	if err != nil {
+	if err != nil && !(errors.As(err, &se) && (se == http.StatusNotFound || se == http.StatusMethodNotAllowed)) {
 		return "", err
 	}
 	var b strings.Builder
+	hasWords := false
 	for _, l := range out.Lyrics {
+		hasWords = hasWords || strings.TrimSpace(l.Text) != ""
 		if l.Start != nil {
 			ms := *l.Start / 10_000
 			fmt.Fprintf(&b, "[%02d:%02d.%02d]", ms/60000, ms/1000%60, ms%1000/10)
 		}
 		b.WriteString(l.Text)
 		b.WriteByte('\n')
+	}
+	if !hasWords {
+		return j.tagLyrics(ctx, a, guid, "", 0), nil
 	}
 	return strings.TrimSpace(b.String()), nil
 }

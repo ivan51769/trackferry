@@ -221,7 +221,7 @@ func (n *Navidrome) Lyrics(ctx context.Context, guid string) (string, error) {
 	if err = n.done(err); err != nil {
 		return "", err
 	}
-	text, err := c.Lyrics(ctx, s)
+	text, err := c.PlaybackLyrics(ctx, s)
 	return text, n.done(err)
 }
 
