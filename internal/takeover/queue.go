@@ -758,18 +758,23 @@ func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.R
 	}
 	var actual time.Duration
 	if at > 0 {
-		if !t.Seekable || t.Resume == nil {
-			tr.Done("歌曲不能定位")
-			return store.TakeoverRun{}, ErrCannotSeek
-		}
+		// 能从中间接着放就接着放；格式不支持（M4A 之类）或切不出来时从这首开头放，而不是卡住不放。
 		var next Track
-		next, actual, err = t.Resume(ctx, at)
-		if err != nil {
-			tr.Done("准备接续音频失败")
-			return store.TakeoverRun{}, err
+		var cut error = ErrCannotSeek
+		if t.Seekable && t.Resume != nil {
+			next, actual, cut = t.Resume(ctx, at)
 		}
-		// The cut stream provides the initial bytes; further seeks still address the original song.
-		t.startWith(next)
+		if ctx.Err() != nil {
+			tr.Done("有了更新的播放请求")
+			return store.TakeoverRun{}, ctx.Err()
+		}
+		if cut != nil {
+			actual = 0
+			d.Log.Info("音箱　这首不能从中间放，从开头放", "歌曲", rt.Title, "原因", cut)
+		} else {
+			// The cut stream provides the initial bytes; further seeks still address the original song.
+			t.startWith(next)
+		}
 	}
 	unlock := d.lockStart(dev.DeviceID)
 	defer unlock()
@@ -1303,11 +1308,8 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 			continue
 		}
 		q.pos = k
+		// A remembered song that cannot start midway (an M4A, say) starts from its top: pushAt sees to it.
 		run, err := d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, offset, false, d.progressOf(q, rt))
-		if errors.Is(err, ErrCannotSeek) && offset > 0 {
-			// The remembered song cannot start midway (an M4A, say): it starts from its top rather than the list from its first song.
-			run, err = d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, 0, false, d.progressOf(q, rt))
-		}
 		if err == nil {
 			d.warm(q)
 		}

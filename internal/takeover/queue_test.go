@@ -407,6 +407,24 @@ func TestResumeOfUnseekableSongStartsItFromTheTop(t *testing.T) {
 	}
 }
 
+// 手机点「继续播放」推到音箱走接力：记住的那首是 M4A 之类不能从中间放的，也从它开头放，不报错卡住。
+func TestHandoffOfUnseekableSongStartsItFromTheTop(t *testing.T) {
+	ctx := context.Background()
+	d, _, _, asked := queueSetup(t)
+	dev, err := d.Store.Device(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{{ID: 1}, {ID: 2}, {ID: 4}}
+	if _, err := d.ReceiveContinuation(ctx, dev, items, 1, 9*time.Second, Continuation{List: "专辑“测试”"}); err != nil {
+		t.Fatal("handoff refused instead of starting the song from its top:", err)
+	}
+	q := d.queued(dev.DeviceID)
+	if q == nil || q.ids[q.pos] != 2 || !slices.Equal(*asked, []int64{2}) {
+		t.Fatal(*asked, q)
+	}
+}
+
 // 切歌时位置已挪到下一首、新歌还没响：快照按响着的那首取，列表不变，当前歌不跳到别的。
 func TestSnapshotDuringSkipKeepsTheListAndTheSoundingSong(t *testing.T) {
 	d, _, _, _ := queueSetup(t)
