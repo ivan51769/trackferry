@@ -152,6 +152,13 @@ func TestFolderTreeMultiSourceAndTwins(t *testing.T) {
 	if !ok || len(root.Children) != 2 || root.Children[0].Source != KindFeiniu || root.Children[1].Source != SourceFiles {
 		t.Fatalf("multi source roots = %+v", root.Children)
 	}
+	// 《晴天》在两个来源下各出现一次：每个来源各算一首，总根只算一首。
+	if root.Folder.TotalTracks != 2 || root.Children[0].TotalTracks != 1 || root.Children[1].TotalTracks != 2 {
+		t.Fatalf("counts: all=%d feiniu=%d files=%d", root.Folder.TotalTracks, root.Children[0].TotalTracks, root.Children[1].TotalTracks)
+	}
+	if paths, ok := l.FolderSubtreePaths(FolderRootAll); !ok || len(paths) != 3 {
+		t.Fatalf("subtree paths = %v", paths)
+	}
 	// 次来源本地目录「现场」不能因为去重而变空。
 	liveFolder, ok := l.Folder(FolderID(SourceFiles, "现场"), "", "")
 	if !ok || len(liveFolder.Tracks) != 1 || liveFolder.Tracks[0].Title != "晴天" {
@@ -173,6 +180,19 @@ func TestFolderPathPrivacy(t *testing.T) {
 		if _, got := remoteFolderPath(path); got != want {
 			t.Errorf("%q: got %q, want %q", path, got, want)
 		}
+	}
+}
+
+// Without a known music folder, an album's own songs and its disc subfolder share one root.
+func TestUnknownLayoutKeepsOneRoot(t *testing.T) {
+	r1, rel1 := remoteFolderPath("/home/demo/Custom/Artist/Record/a.mp3")
+	r2, rel2 := remoteFolderPath("/home/demo/Custom/Artist/Record/CD1/b.mp3")
+	if r1 == "" || r1 != r2 || rel1 != "Artist/Record/a.mp3" || rel2 != "Artist/Record/CD1/b.mp3" {
+		t.Fatalf("%q %q / %q %q", r1, rel1, r2, rel2)
+	}
+	r3, _ := remoteFolderPath("/home/demo/Custom/Other/c.mp3")
+	if r3 != r1 {
+		t.Fatalf("one collection split into roots %q and %q", r1, r3)
 	}
 }
 

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,6 +275,7 @@ type networkCheckResult struct {
 	Detail       string `json:"detail,omitempty"`
 	MS           int64  `json:"ms"`
 	IPv6Hint     string `json:"ipv6_hint,omitempty"` // only IPv6 reaches it, and the server listens on IPv4 only
+	dialFailed   bool   // nothing answered at all: the connection itself failed (not TLS, not an HTTP error)
 }
 
 func normaliseAwayInput(raw string) (explicitScheme bool, clean string, err error) {
@@ -288,14 +291,14 @@ func normaliseAwayInput(raw string) (explicitScheme bool, clean string, err erro
 	return explicitScheme, clean, err
 }
 
-func (s *Server) probeClientPing(ctx context.Context, base, wantServerID string) (ok, other, reached bool, detail string) {
+func (s *Server) probeClientPing(ctx context.Context, base, wantServerID string) (ok, other, reached bool, detail string, cause error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+clientAPI+"/ping", nil)
 	if err != nil {
-		return false, false, false, err.Error()
+		return false, false, false, err.Error(), nil
 	}
 	res, err := probeClient.Do(req)
 	if err != nil {
-		return false, false, false, err.Error()
+		return false, false, false, err.Error(), err
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
@@ -305,35 +308,58 @@ func (s *Server) probeClientPing(ctx context.Context, base, wantServerID string)
 		}
 		if json.Unmarshal(body, &payload) == nil && payload.ServerID != "" {
 			if payload.ServerID == wantServerID {
-				return true, false, true, ""
+				return true, false, true, "", nil
 			}
-			return false, true, true, "返回了另一台 TrackFerry 的标识"
+			return false, true, true, "返回了另一台 TrackFerry 的标识", nil
 		}
-		return false, true, true, "返回的不是 TrackFerry 接口"
+		return false, true, true, "返回的不是 TrackFerry 接口", nil
 	}
-	return false, false, true, fmt.Sprintf("HTTP %d", res.StatusCode)
+	return false, false, true, fmt.Sprintf("HTTP %d", res.StatusCode), nil
 }
 
-func (s *Server) probeStreamPath(ctx context.Context, base string) (ok, other, reached bool, detail string) {
+// connectFailed: the address could not be connected to at all (refused, unroutable, timed
+// out), the one failure an IPv4-only listener explains. A TLS or certificate error means
+// something did answer.
+func connectFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	var cert *tls.CertificateVerificationError
+	var rec tls.RecordHeaderError
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &cert) || errors.As(err, &rec) || errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &invalid) {
+		return false
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (s *Server) probeStreamPath(ctx context.Context, base string) (ok, other, reached bool, detail string, cause error) {
 	nonce := newProbe()
 	defer dropProbe(nonce)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/stream/_probe/"+nonce, nil)
 	if err != nil {
-		return false, false, false, err.Error()
+		return false, false, false, err.Error(), nil
 	}
 	res, err := probeClient.Do(req)
 	if err != nil {
-		return false, false, false, err.Error()
+		return false, false, false, err.Error(), err
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 256))
 	if res.StatusCode == http.StatusOK {
 		if strings.TrimSpace(string(body)) == "trackferry:"+nonce {
-			return true, false, true, ""
+			return true, false, true, "", nil
 		}
-		return false, true, true, "取歌路径返回了别的服务内容"
+		return false, true, true, "取歌路径返回了别的服务内容", nil
 	}
-	return false, false, true, fmt.Sprintf("HTTP %d", res.StatusCode)
+	return false, false, true, fmt.Sprintf("HTTP %d", res.StatusCode), nil
 }
 
 func (s *Server) runDualCheck(ctx context.Context, base, wantServerID string) (networkCheckResult, bool) {
@@ -345,16 +371,17 @@ func (s *Server) runDualCheck(ctx context.Context, base, wantServerID string) (n
 		clientOK, clientOther, clientReached bool
 		streamOK, streamOther, streamReached bool
 		clientDetail, streamDetail           string
+		clientCause, streamCause             error
 		wg                                   sync.WaitGroup
 	)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		clientOK, clientOther, clientReached, clientDetail = s.probeClientPing(cctx, base, wantServerID)
+		clientOK, clientOther, clientReached, clientDetail, clientCause = s.probeClientPing(cctx, base, wantServerID)
 	}()
 	go func() {
 		defer wg.Done()
-		streamOK, streamOther, streamReached, streamDetail = s.probeStreamPath(cctx, base)
+		streamOK, streamOther, streamReached, streamDetail, streamCause = s.probeStreamPath(cctx, base)
 	}()
 	wg.Wait()
 
@@ -366,6 +393,7 @@ func (s *Server) runDualCheck(ctx context.Context, base, wantServerID string) (n
 		MS:           time.Since(start).Milliseconds(),
 	}
 	reached := clientReached || streamReached
+	res.dialFailed = !reached && connectFailed(clientCause) && connectFailed(streamCause)
 	switch {
 	case clientOK && streamOK:
 		res.Status = "both_ok"
@@ -427,7 +455,8 @@ func (s *Server) networkCheck(w http.ResponseWriter, r *http.Request) {
 			res = resHTTP
 		}
 	}
-	if !res.ClientOK || !res.StreamOK {
+	// 只在根本连不上时才怪 IPv6：证书错、404、别的服务都说明有东西应答了，提示会误导人。
+	if res.dialFailed {
 		res.IPv6Hint = s.ipv6Hint(r.Context(), res.URL)
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -875,8 +904,11 @@ func (s *Server) networkState(w http.ResponseWriter, r *http.Request) {
 	}
 	if canEdit {
 		resp["devices"] = s.networkDeviceStatuses(ctx, cfg)
-		if hint := s.ipv6Hint(ctx, cfg.AwayURL); hint != "" {
-			resp["ipv6_hint"] = hint
+		// 已经验证能用（比如走了带 https 的反向代理、它用 IPv4 回源）就不提示。
+		if works := cfg.AwayClientOK || cfg.AwayStreamOK || cfg.AwayVerified; !works {
+			if hint := s.ipv6Hint(ctx, cfg.AwayURL); hint != "" {
+				resp["ipv6_hint"] = hint
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

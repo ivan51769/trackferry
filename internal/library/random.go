@@ -71,8 +71,8 @@ func (l *Library) randomBlocked(x *index) map[int]bool {
 		if !active {
 			continue
 		}
-		if n := x.folderTree().nodes[id]; n != nil {
-			for _, idx := range n.allRowIdx {
+		if ft := x.folderTree(); ft.nodes[id] != nil {
+			for _, idx := range ft.subtree(ft.nodes[id]) {
 				out[idx] = true
 			}
 		} else {

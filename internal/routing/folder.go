@@ -47,9 +47,11 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 			rt.Because("同名", "%d 个文件夹叫这个名字，放层级最浅、歌最多的那个", len(found))
 		}
 	}
-	recursive := node.TotalTracks <= listrules.MaxQueue
-	if !recursive && (node.DirectTracks == 0 || node.DirectTracks > listrules.MaxQueue) {
-		rt.Reason = "文件夹“" + node.Name + "”的歌太多，一次放不完，请说它里面的子文件夹"
+	// 说「文件夹」就是连子文件夹一起放，和网页、意图指南说的一样；放不下就直说，
+	// 不悄悄缩成只放这一层，免得用户以为子文件夹的歌都在里面。
+	const recursive = true
+	if node.TotalTracks > listrules.MaxQueue {
+		rt.Reason = fmt.Sprintf("文件夹“%s”连子文件夹有 %d 首，超过一次能放的 %d 首，请说它里面的子文件夹", node.Name, node.TotalTracks, listrules.MaxQueue)
 		return
 	}
 	key := lists.FolderPlaybackKey(node.ID, recursive)

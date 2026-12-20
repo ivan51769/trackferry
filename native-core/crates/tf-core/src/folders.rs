@@ -62,57 +62,88 @@ fn clean_rel_path(raw: &str) -> Option<(Vec<String>, String)> {
     Some((segs, file_name))
 }
 
-/// 自然排序：忽略大小写并按数值段比较（`第2章` < `第10章`，`2_a.flac` < `10_b.flac`）。
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut ac = a.chars().peekable();
-    let mut bc = b.chars().peekable();
-    loop {
-        match (ac.peek().copied(), bc.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(c) = ac.peek().copied() {
-                    if c.is_ascii_digit() {
-                        na.push(c);
-                        ac.next();
-                    } else {
-                        break;
-                    }
+/// U+4E00–U+9FFF 的拼音序（音节序×8+声调，0 为无读音），由 scripts/gen-han-order.py 生成。
+static HAN_ORDER: &[u8] = include_bytes!("han_order.bin");
+/// 服务端排序里标点之间的先后（CLDR），其余标点排在这些之后、按码位。
+const SYMBOL_ORDER: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+
+/// 一个字在排序里的位置。变体的先后就是大类的先后：符号 < 数字 < 拉丁字母 < 韩文 < 假名 < 汉字 < 其他。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortElem<'a> {
+    Symbol(u32),
+    /// 去掉前导零后的位数和数字本身：按数值比
+    Number(usize, &'a str),
+    Latin(char),
+    Hangul(char),
+    Kana(char),
+    /// 拼音序（音节、声调），同音按码位（大致是部首笔画序）
+    Han(u16, char),
+    Other(char),
+}
+
+fn fold_latin(c: char) -> Option<char> {
+    let base = match c {
+        'À'..='Å' | 'à'..='å' | 'Ā' | 'ā' => 'a',
+        'Ç' | 'ç' => 'c',
+        'È'..='Ë' | 'è'..='ë' | 'Ē' | 'ē' => 'e',
+        'Ì'..='Ï' | 'ì'..='ï' | 'Ī' | 'ī' => 'i',
+        'Ñ' | 'ñ' => 'n',
+        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' | 'Ō' | 'ō' => 'o',
+        'Ù'..='Ü' | 'ù'..='ü' | 'Ū' | 'ū' => 'u',
+        'Ý' | 'ý' | 'ÿ' => 'y',
+        c if c.is_ascii_alphabetic() => c.to_ascii_lowercase(),
+        _ => return None,
+    };
+    Some(base)
+}
+
+fn sort_elems(s: &str) -> Vec<SortElem<'_>> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let elem = if c.is_ascii_digit() {
+            let mut end = i + 1;
+            while let Some(&(j, d)) = it.peek() {
+                if !d.is_ascii_digit() {
+                    break;
                 }
-                let mut nb = String::new();
-                while let Some(c) = bc.peek().copied() {
-                    if c.is_ascii_digit() {
-                        nb.push(c);
-                        bc.next();
-                    } else {
-                        break;
-                    }
-                }
-                let sa = na.trim_start_matches('0');
-                let sb = nb.trim_start_matches('0');
-                let ord = sa
-                    .len()
-                    .cmp(&sb.len())
-                    .then_with(|| sa.cmp(sb))
-                    .then_with(|| na.len().cmp(&nb.len()));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+                end = j + 1;
+                it.next();
             }
-            (Some(x), Some(y)) => {
-                ac.next();
-                bc.next();
-                let lx = x.to_lowercase().to_string();
-                let ly = y.to_lowercase().to_string();
-                let ord = lx.cmp(&ly);
-                if ord != Ordering::Equal {
-                    return ord;
+            let digits = s[i..end].trim_start_matches('0');
+            SortElem::Number(digits.len(), digits)
+        } else if let Some(l) = fold_latin(c) {
+            SortElem::Latin(l)
+        } else if let Some(r) = SYMBOL_ORDER.chars().position(|x| x == c) {
+            SortElem::Symbol(r as u32)
+        } else {
+            let cp = c as u32;
+            match cp {
+                0x4E00..=0x9FFF => {
+                    let at = (cp - 0x4E00) as usize * 2;
+                    let v = u16::from_le_bytes([HAN_ORDER[at], HAN_ORDER[at + 1]]);
+                    SortElem::Han(if v == 0 { u16::MAX } else { v }, c)
                 }
+                0x3400..=0x4DBF | 0x20000..=0x3134F | 0xF900..=0xFAFF => SortElem::Han(u16::MAX, c),
+                0x30FC => SortElem::Symbol(0x10000 + cp),
+                0x3040..=0x30FF => SortElem::Kana(c),
+                0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => SortElem::Hangul(c),
+                _ if c.is_whitespace() || c.is_ascii_punctuation() || (!c.is_alphanumeric()) => {
+                    SortElem::Symbol(0x10000 + cp)
+                }
+                _ => SortElem::Other(c),
             }
-        }
+        };
+        out.push(elem);
     }
+    out
+}
+
+/// 目录和文件名的排序，与服务端（中文排序规则、忽略大小写、数字按数值）尽量一致：
+/// 符号在前，数字按数值（`第2章` < `第10章`），英文不分大小写和重音，汉字按拼音；
+/// 比不出先后时按原始字节，保证全序。
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    sort_elems(a).cmp(&sort_elems(b)).then_with(|| a.cmp(b))
 }
 
 #[derive(Clone)]
@@ -302,10 +333,61 @@ impl FolderTree {
         let root_id = tree.root_id.clone();
         tree.finalize(&root_id);
         tree.walk_preorder(&root_id);
+        tree.count_totals();
         tree
     }
 
-    fn finalize(&mut self, id: &str) -> HashSet<usize> {
+    /// 子树曲目数，同一首歌在几个目录里（多个来源各一份）也只算一次。不逐层合并集合
+    /// （那是 曲目数×深度）：按前序看同一首歌相邻的两次出现，在两处的最近公共祖先上减一，
+    /// 再自底向上求和。与服务端同法。
+    fn count_totals(&mut self) {
+        let mut depth: HashMap<String, usize> = HashMap::with_capacity(self.order.len());
+        for id in &self.order {
+            let parent = &self.nodes[id].node.parent_id;
+            let d = depth.get(parent).map_or(0, |d| d + 1);
+            depth.insert(id.clone(), d);
+        }
+        let parent_of = |id: &str| self.nodes[id].node.parent_id.clone();
+        let lca = |a: &str, b: &str| -> String {
+            let (mut a, mut b) = (a.to_owned(), b.to_owned());
+            while depth[&a] > depth[&b] {
+                a = parent_of(&a);
+            }
+            while depth[&b] > depth[&a] {
+                b = parent_of(&b);
+            }
+            while a != b {
+                a = parent_of(&a);
+                b = parent_of(&b);
+            }
+            a
+        };
+        let mut at: Vec<Option<&str>> = vec![None; self.tracks.len()];
+        let mut extra: HashMap<String, usize> = HashMap::new();
+        for id in &self.order {
+            for e in &self.nodes[id].direct {
+                if let Some(prev) = at[e.track_idx] {
+                    *extra.entry(lca(prev, id)).or_default() += 1;
+                }
+                at[e.track_idx] = Some(id.as_str());
+            }
+        }
+        for i in (0..self.order.len()).rev() {
+            let id = &self.order[i];
+            let n = &self.nodes[id];
+            let mut total = n.direct.len();
+            for cid in &n.children {
+                total += self.nodes[cid].node.total_tracks;
+            }
+            total -= extra.get(id).copied().unwrap_or(0); // 先加子目录再减：公共祖先自己可能没有直属曲目
+            let id = id.clone();
+            if let Some(n) = self.nodes.get_mut(&id) {
+                n.node.total_tracks = total;
+            }
+        }
+    }
+
+    fn finalize(&mut self, id: &str) {
         let mut children = self
             .nodes
             .get(id)
@@ -326,7 +408,6 @@ impl FolderTree {
             sort_entries(&self.tracks, &mut n.direct, "source");
         }
 
-        let mut subtree: HashSet<usize> = HashSet::new();
         let mut cover = String::new();
         let mut previews: Vec<String> = Vec::new();
         let mut seen_cover: HashSet<String> = HashSet::new();
@@ -343,7 +424,6 @@ impl FolderTree {
 
         if let Some(n) = self.nodes.get(id) {
             for e in &n.direct {
-                subtree.insert(e.track_idx);
                 let t = &self.tracks[e.track_idx];
                 if t.added_ms > added_ms {
                     added_ms = t.added_ms;
@@ -358,8 +438,7 @@ impl FolderTree {
         }
 
         for cid in &children {
-            let child_rows = self.finalize(cid);
-            subtree.extend(child_rows);
+            self.finalize(cid);
             let cn = &self.nodes[cid].node;
             if cn.added_ms > added_ms {
                 added_ms = cn.added_ms;
@@ -375,13 +454,11 @@ impl FolderTree {
 
         if let Some(n) = self.nodes.get_mut(id) {
             n.node.direct_tracks = n.direct.len();
-            n.node.total_tracks = subtree.len();
             n.node.child_count = n.children.len();
             n.node.added_ms = added_ms;
             n.node.cover = cover;
             n.node.preview_covers = previews;
         }
-        subtree
     }
 
     fn walk_preorder(&mut self, id: &str) {
@@ -419,14 +496,23 @@ impl FolderTree {
 
     pub fn tree_view(&self) -> FolderTreeView {
         FolderTreeView {
+            enabled: true,
             available: self.available,
             root_id: self.root_id.clone(),
             multi_source: self.multi_source,
             nodes: self
                 .order
                 .iter()
-                .filter_map(|id| self.nodes.get(id).map(|n| n.node.clone()))
+                .filter_map(|id| {
+                    self.nodes.get(id).map(|n| FolderNode {
+                        // 和服务端一样：封面只随目录详情给出，整棵树保持轻量。
+                        cover: String::new(),
+                        preview_covers: Vec::new(),
+                        ..n.node.clone()
+                    })
+                })
                 .collect(),
+            missing_sources: Vec::new(),
         }
     }
 
@@ -478,11 +564,21 @@ impl FolderTree {
             sort_entries(&self.tracks, &mut entries, track_sort);
         }
         let tracks = entries.iter().map(|e| self.track(e.track_idx)).collect();
+        let list_id = format!("libfolder:{}", n.node.id);
+        // 纯分类目录（本层没有歌）默认连子目录一起放，进度也记在那个范围上，同服务端。
+        let playback_id = if n.node.direct_tracks == 0 {
+            format!("{list_id}:recursive")
+        } else {
+            list_id.clone()
+        };
         Some(FolderDetailView {
             folder: n.node.clone(),
             breadcrumbs: self.ancestors(target),
             children,
             tracks,
+            list_id,
+            playback_id,
+            ..Default::default()
         })
     }
 
@@ -603,6 +699,83 @@ mod tests {
         assert_eq!(dirs, ["Show "]);
         assert_ne!(folder_id("files", "Show "), folder_id("files", "Show"));
         assert!(clean_rel_path(".. /a.mp3").is_none());
+    }
+
+    // 顺序取自服务端（Go 中文排序规则）的实际输出。
+    #[test]
+    fn natural_cmp_follows_the_server_order() {
+        for want in [
+            vec![
+                "_x",
+                "(y)",
+                "1",
+                "9",
+                "10",
+                "A",
+                "a",
+                "abc 2",
+                "abc 10",
+                "ai",
+                "an",
+                "Ångström",
+                "b",
+                "Zebra",
+                "zebra",
+                "한",
+                "あ",
+                "阿",
+                "爱",
+                "安",
+                "第2章",
+                "第10章",
+                "第二",
+                "第一",
+                "银河",
+                "中",
+            ],
+            vec!["妈", "麻", "马", "骂"],
+            vec!["a001", "a01", "a1", "a2"],
+            vec!["中", "中 ", "中1", "中a", "中国"],
+            vec!["卢", "鹿", "驴", "吕", "绿", "乱", "论"],
+        ] {
+            let mut got = want.clone();
+            got.reverse();
+            got.sort_by(|a, b| natural_cmp(a, b));
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn offline_detail_and_tree_have_the_server_shape() {
+        let mut t = Track::default();
+        t.id = "1".into();
+        t.title = "晴天".into();
+        t.source_kind = "files".into();
+        t.folder_rel = "流行/周杰伦/晴天.mp3".into();
+        t.cover_url = Some("/cover/1".into());
+        let tree = FolderTree::build(vec![t]);
+        let view = serde_json::to_value(tree.tree_view()).unwrap();
+        assert_eq!(view["enabled"], true);
+        assert!(view["missing_sources"].as_array().unwrap().is_empty());
+        assert!(view["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n.get("cover").is_none()));
+        let root = tree.detail("", "", "").unwrap();
+        assert!(
+            root.playback_id.ends_with(":recursive")
+                && root.list_id == format!("libfolder:{}", root.folder.id)
+        );
+        let detail = serde_json::to_value(&root).unwrap();
+        for key in [
+            "listening",
+            "random_excluded",
+            "resume",
+            "inherited_random_excluded_from",
+        ] {
+            assert!(detail.get(key).is_some(), "{key}");
+        }
     }
 
     #[test]

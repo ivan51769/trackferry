@@ -294,6 +294,23 @@ func writable(dir string) error {
 // settingDeployMusicDir is the music folder the deployment gave at the last start.
 const settingDeployMusicDir = "library.deploy_dir"
 
+// deployMusicDir lets the page's folder override the deployment's until the deployment's
+// changes: a path newly set in the fnOS app settings is what the user just chose. An empty one
+// says nothing (not set there, or not readable at this start) and changes nothing.
+func deployMusicDir(ctx context.Context, st *store.Store, dir string) {
+	if dir == "" {
+		return
+	}
+	last, err := st.Setting(ctx, settingDeployMusicDir)
+	if err != nil || last == dir {
+		return
+	}
+	if last != "" {
+		_ = st.SetSetting(ctx, library.SettingFolderDir, "")
+	}
+	_ = st.SetSetting(ctx, settingDeployMusicDir, dir)
+}
+
 func serve() error {
 	log := newLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -456,14 +473,7 @@ func serve() error {
 	go engine.RecoverVolumes(ctx) // a crash mid-takeover must not leave a speaker muted
 	packaged := os.Getenv("TRACKFERRY_PACKAGED") != ""
 	musicDir := cfg.MusicDir
-	// The page's folder overrides the deployment's, until the deployment's changes:
-	// a path newly set in the fnOS app settings is what the user just chose.
-	if last, err := st.Setting(ctx, settingDeployMusicDir); err == nil && last != cfg.MusicDir {
-		if last != "" {
-			_ = st.SetSetting(ctx, library.SettingFolderDir, "")
-		}
-		_ = st.SetSetting(ctx, settingDeployMusicDir, cfg.MusicDir)
-	}
+	deployMusicDir(ctx, st, cfg.MusicDir)
 	if savedDir, err := st.Setting(ctx, library.SettingFolderDir); err == nil {
 		if clean, verr := library.ValidateFolderDir(savedDir); verr == nil && clean != "" {
 			musicDir = clean

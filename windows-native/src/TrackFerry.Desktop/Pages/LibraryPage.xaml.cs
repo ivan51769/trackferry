@@ -58,7 +58,10 @@ public sealed partial class LibraryPage : Page
             {
                 switch (_mode)
                 {
-                    case "wall": await RenderWallFrontAsync(); break;
+                    case "wall":
+                        _ = RefreshFoldersTabVisibilityAsync(); // 同步又通了：文件夹入口也重新问一次
+                        await RenderWallFrontAsync();
+                        break;
                     case "folders":
                         _folderTree = null;
                         if (_folderLoad == null) await LoadFoldersViewAsync(_activeFolderId, resetTrackSort: false);
@@ -79,6 +82,12 @@ public sealed partial class LibraryPage : Page
         {
             SyncSubTabButtons(_mode);
             if (_mode == "wall") await RenderWallFrontAsync();
+            // 文件夹页的行、卡片、按钮都是按当时的配色画的：换主题要整页重画，不然深浅混在一起。
+            if (_mode == "folders")
+            {
+                RenderFolderTreeList();
+                if (_folderDetail != null) RenderFolderDetail(_folderDetail);
+            }
         });
     }
 

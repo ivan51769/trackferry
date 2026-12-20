@@ -377,6 +377,7 @@
                                     Height="32"
                                     Padding="0"
                                     ToolTipService.ToolTip="回到上一级目录"
+                                    AutomationProperties.Name="回到上一级目录"
                                     Click="OnFolderUpClick">
                                     <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE74A;" FontSize="12" />
                                 </Button>

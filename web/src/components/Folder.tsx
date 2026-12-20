@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, reportOf, songsIn, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
 import { SOURCES_CHANGED, sourcesChanged } from './Feiniu';
 import { Notice } from './Notice';
@@ -40,10 +40,25 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [flip, setFlip] = useState<boolean | null>(null);
+  // 轮询的回调拿的是发出时的状态：用 ref 读「正在改」，免得刚开始打字就被一次晚到的刷新盖掉；
+  // 序号让保存之后，保存前发出的那次刷新不再把旧路径写回来。
+  const dirtyRef = useRef(false);
+  const loadSeq = useRef(0);
+  const edits = useRef(0);
+  const editDir = (value: string) => {
+    dirtyRef.current = true;
+    edits.current++;
+    setDirInput(value);
+    setMove(false);
+    setDirDirty(true);
+    setDirMsg(null); // 上一个路径的「检测通过」不能挂在新路径下面
+  };
 
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     try {
       const l = await api.library();
+      if (mine !== loadSeq.current) return;
       setLib({ ...l.library, every_minutes: l.every_minutes });
       setFolder(l.folder ?? null);
       setUse(l.use ?? null);
@@ -53,7 +68,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       setConfiguredDir(saved);
       setEnvDir(fromEnv);
       setDirInput((cur) => {
-        if (dirDirty) return cur;
+        if (dirtyRef.current) return cur;
         if (saved) return saved;
         if (fromEnv) return fromEnv;
         if (l.folder?.path && l.folder.path !== '/music') return l.folder.path;
@@ -61,9 +76,10 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       });
       setError(null);
     } catch (e) {
+      if (mine !== loadSeq.current) return;
       setError((e as ApiError).message);
     }
-  }, [dirDirty]);
+  }, []);
 
   const running = lib?.running ?? false;
   useEffect(() => {
@@ -128,16 +144,23 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     setSavingDir(true);
     setDirMsg(null);
     setError(null);
+    ++loadSeq.current; // 保存前发出的刷新作废
+    const editsBefore = edits.current;
     try {
       const res = await api.setFolderDir(nextDir.trim(), !!nextDir.trim() && move && serving && dirDirty && nextDir.trim() !== folder?.path);
       setMove(false);
       setConfiguredDir(res.folder_configured_dir ?? '');
-      setDirInput(res.folder_configured_dir || (res.dir !== '/music' ? res.dir : ''));
-      setDirDirty(false);
+      const editedSince = edits.current !== editsBefore; // 保存途中又改了：留住新草稿，也不报旧路径的结果
+      if (!editedSince) {
+        dirtyRef.current = false;
+        setDirInput(res.folder_configured_dir || (res.dir !== '/music' ? res.dir : ''));
+        setDirDirty(false);
+      }
       setFolder(res.folder ?? null);
       setUse(res.use ?? null);
       setLib((cur) => cur ? { ...cur, ...res.library } : res.library);
       sourcesChanged();
+      if (editedSince) return;
       if (!nextDir.trim()) {
         setDirMsg({ ok: true, text: envDir ? '已恢复应用设置路径' : '已清空自定义路径' });
       } else if (res.folder?.error === 'missing') {
@@ -206,7 +229,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
                 type="text"
                 value={dirInput}
                 disabled={savingDir}
-                onChange={(e) => { setDirInput(e.target.value); setMove(false); setDirDirty(true); }}
+                onChange={(e) => editDir(e.target.value)}
                 placeholder="/vol1/1000/Music"
                 autoComplete="off"
                 spellCheck={false}
@@ -230,7 +253,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
                     key={sample}
                     type="button"
                     className="folder-preset-chip mono"
-                    onClick={() => { setDirInput(sample); setMove(false); setDirDirty(true); }}
+                    onClick={() => editDir(sample)}
                   >
                     {sample}
                   </button>

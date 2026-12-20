@@ -161,6 +161,13 @@ func TestFoldersAPIAndInheritanceAndPlayback(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil || detail.Resume == nil || detail.Resume.TrackID != all[sample.want].ID || detail.Resume.Recursive != (i != 2) || len(detail.Tracks) != 1 {
 			t.Fatalf("scope %d: %s", i, w.Body)
 		}
+		// Progress reported with the playback_id given goes to the scope the latest session plays.
+		var scope struct {
+			PlaybackID string `json:"playback_id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &scope); err != nil || scope.PlaybackID != lists.FolderPlaybackKey(parentID, i != 2) {
+			t.Fatalf("scope %d playback_id: %s", i, scope.PlaybackID)
+		}
 	}
 	w = reqJSON("GET", "/api/library/folders/"+parentID+"?only=recursive", nil)
 	var recursive struct {

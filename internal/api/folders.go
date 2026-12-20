@@ -152,6 +152,12 @@ func (s *Server) writeFolderDetail(w http.ResponseWriter, r *http.Request, mapTr
 		})
 	}
 
+	// 省略 only 时，进度要记在默认会放的范围上：纯分类目录默认连子目录放；有最近会话就接着它的范围。
+	playbackRecursive := folderRecursive(node, only)
+	if only == "" && resume != nil {
+		playbackRecursive = resume.Recursive
+	}
+
 	folderView := folderTreeNodeView{
 		FolderNode:        detail.Folder,
 		RandomExcluded:    selfExcluded,
@@ -164,7 +170,7 @@ func (s *Server) writeFolderDetail(w http.ResponseWriter, r *http.Request, mapTr
 		"children":                       children,
 		"tracks":                         mapTracks(view, detail.Tracks),
 		"list_id":                        listID,
-		"playback_id":                    lists.FolderPlaybackKey(detail.Folder.ID, recursive),
+		"playback_id":                    lists.FolderPlaybackKey(detail.Folder.ID, playbackRecursive),
 		"listening":                      listening,
 		"random_excluded":                selfExcluded,
 		"inherited_random_excluded_from": inheritedFrom,

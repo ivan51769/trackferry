@@ -216,6 +216,10 @@ func (s *Server) listListening(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &rules) || !s.hasLists(w) {
 		return
 	}
+	// 顺序、记进度、按歌名排是全家共用的规则：歌单指定了管理者，就只有他们能改（同随机设置）。
+	if !s.checkListManage(w, r, r.PathValue("id"), "修改这个歌单的播放规则") {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	if err := s.Lists.SetPlaylistListening(ctx, r.PathValue("id"), rules); err != nil {

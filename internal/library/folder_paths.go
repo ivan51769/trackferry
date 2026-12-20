@@ -14,8 +14,8 @@ import (
 
 // Remote paths may span volumes, user homes and UNC shares. Derive each path
 // independently so unrelated additions never change an existing folder ID.
-// Keep server-relative paths. For an unknown absolute layout, expose at most
-// the containing album, never the host prefix.
+// Keep server-relative paths. For an unknown absolute layout, hide the mount or home
+// and the first folder under it, at a depth that does not depend on the file.
 func remoteFolderPath(raw string) (root, rel string) {
 	raw = strings.ReplaceAll(raw, "\\", "/")
 	if strings.Contains(raw, "://") {
@@ -52,7 +52,10 @@ func remoteFolderPath(raw string) (root, rel string) {
 	if floor < len(dirs) && strings.EqualFold(dirs[floor], "homes") {
 		floor += 2
 	}
-	cut := min(len(dirs), max(floor, len(dirs)-1))
+	// Without a known music folder, the root is the first folder under the mount or home: a
+	// fixed depth, never the file's own parent, so an album's songs and its CD1 subfolder
+	// stay under one root.
+	cut := min(len(dirs), floor+1)
 findRoot:
 	for i := floor; i < len(dirs); i++ {
 		switch strings.ToLower(dirs[i]) {

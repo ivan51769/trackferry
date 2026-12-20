@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -48,5 +51,26 @@ func TestIPv6HintOnlyWhenNothingButIPv6Reaches(t *testing.T) {
 	s.Config.Listen, s.Packaged = "0.0.0.0:18561", false
 	if got := s.ipv6Hint(t.Context(), "https://v6.example.test"); !strings.Contains(got, "TRACKFERRY_LISTEN") {
 		t.Errorf("docker hint should name the setting: %q", got)
+	}
+}
+
+// Only a connection that never got through is blamed on IPv6; a certificate error or an
+// HTTP answer means something is listening.
+func TestConnectFailedOnlyForDialErrors(t *testing.T) {
+	dial := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "refused"}}
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{dial, true},
+		{context.DeadlineExceeded, true},
+		{&url.Error{Op: "Get", URL: "https://v6.example.test", Err: dial}, true},
+		{&url.Error{Op: "Get", URL: "https://v6.example.test", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}, false},
+		{&url.Error{Op: "Get", URL: "https://v6.example.test", Err: x509.HostnameError{Host: "v6.example.test"}}, false},
+	} {
+		if got := connectFailed(tc.err); got != tc.want {
+			t.Errorf("%v: got %v", tc.err, got)
+		}
 	}
 }

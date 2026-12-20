@@ -23,7 +23,7 @@
 | 挂载 `/cache` | 无 | 不挂载 | 放听过的线上歌，例如机械盘上的目录；不挂载就放在 `data/cache` |
 | `TZ` | 无 | `Asia/Shanghai` | 时区 |
 | 无 | `data_dir` | `/data` | 容器内数据目录 |
-| `TRACKFERRY_MUSIC_DIR` | `music_dir` | `/music` | 容器内音乐目录，可选，只读挂载。在“设置 → 曲库 → 音乐文件夹”打开后它就是曲库的一部分，可以和飞牛音乐、Navidrome、Jellyfin、Emby 同时开（没真正挂载时开不了，飞牛应用包里没有这一项）：读标签、内嵌封面、同目录的 cover/folder 图片和 .lrc 歌词，按专辑名和专辑艺术家分专辑 |
+| `TRACKFERRY_MUSIC_DIR` | `music_dir` | `/music` | 容器内音乐目录，可选，只读挂载。在“设置 → 曲库 → 音乐文件夹”打开后它就是曲库的一部分，可以和飞牛音乐、Navidrome、Jellyfin、Emby 同时开（没真正挂载时开不了；飞牛应用包在安装或应用设置向导里填，也可以在网页里填）：读标签、内嵌封面、同目录的 cover/folder 图片和 .lrc 歌词，按专辑名和专辑艺术家分专辑 |
 
 配置写错时程序不会启动，日志会指出是哪一项。
 

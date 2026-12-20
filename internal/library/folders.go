@@ -80,11 +80,11 @@ type folderEntry struct {
 }
 
 type folderNodeData struct {
-	node      FolderNode
-	children  []string // 已按中文自然序排好的子目录 ID
-	direct    []folderEntry
-	rowSet    map[int]bool
-	allRowIdx []int // 懒填充或预构建的整棵子树 rowIdx，用于子树随机排除
+	node     FolderNode
+	children []string // 已按中文自然序排好的子目录 ID
+	direct   []folderEntry
+	rowSet   map[int]bool
+	lo, hi   int // 整棵子树的曲目在 folderTree.flat 里的区间，用于子树随机排除
 }
 
 type folderTree struct {
@@ -94,7 +94,11 @@ type folderTree struct {
 	missingSources []string
 	nodes          map[string]*folderNodeData
 	order          []string // 前序遍历顺序，便于返回紧凑树数组
+	flat           []int    // 按前序接起来的各目录直属曲目 rowIdx；同一首歌在几个目录里就出现几次
 }
+
+// subtree 是目录及其全部子目录的曲目 rowIdx，可能有重复。
+func (t *folderTree) subtree(n *folderNodeData) []int { return t.flat[n.lo:n.hi] }
 
 // FolderID 计算稳定的目录标识；Go 后端与 Rust tf-core 必须保持逐字节一致。
 func FolderID(source, relDir string) string {
@@ -340,10 +344,15 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		return strings.Compare(a, b)
 	}
 
-	// 排序子节点、排序目录内默认曲目顺序，并自底向上汇总曲目数、最近时间、封面与子树曲目集合。
-	var finalize func(id string) map[int]bool
-	finalize = func(id string) map[int]bool {
+	// 排序子节点、排序目录内默认曲目顺序，并自底向上汇总最近时间与封面。
+	// 子树曲目不再逐层合并集合（那是 曲目数×深度）：前序遍历时把每个目录的直属曲目接到
+	// tree.flat 上，目录记下自己在 flat 里的起止 [lo, hi)，子树就是这一段。
+	depth := map[*folderNodeData]int{}
+	var finalize func(id string, d int)
+	finalize = func(id string, d int) {
 		n := tree.nodes[id]
+		depth[n] = d
+		tree.order = append(tree.order, id)
 		if id != FolderRootAll {
 			slices.SortFunc(n.children, func(a, b string) int {
 				na, nb := tree.nodes[a].node, tree.nodes[b].node
@@ -352,7 +361,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		}
 		sortFolderEntries(x, n.direct, "source", order)
 
-		subtreeRows := make(map[int]bool, len(n.direct))
+		n.lo = len(tree.flat)
 		var cover string
 		var previews []string
 		seenCover := map[string]bool{}
@@ -366,7 +375,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 
 		var addedMS int64
 		for _, e := range n.direct {
-			subtreeRows[e.rowIdx] = true
+			tree.flat = append(tree.flat, e.rowIdx)
 			t := x.rows[e.rowIdx]
 			if t.AddedMS > addedMS {
 				addedMS = t.AddedMS
@@ -378,10 +387,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		}
 
 		for _, cid := range n.children {
-			childRows := finalize(cid)
-			for idx := range childRows {
-				subtreeRows[idx] = true
-			}
+			finalize(cid, d+1)
 			cn := tree.nodes[cid].node
 			if cn.AddedMS > addedMS {
 				addedMS = cn.AddedMS
@@ -396,33 +402,52 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 				addPreview(pc)
 			}
 		}
+		n.hi = len(tree.flat)
 
 		n.rowSet = nil
 		n.node.DirectTracks = len(n.direct)
-		n.node.TotalTracks = len(subtreeRows)
 		n.node.ChildCount = len(n.children)
 		n.node.AddedMS = addedMS
 		n.node.Cover = cover
 		if len(previews) > 0 {
 			n.node.PreviewCovers = previews
 		}
-		n.allRowIdx = make([]int, 0, len(subtreeRows))
-		for idx := range subtreeRows {
-			n.allRowIdx = append(n.allRowIdx, idx)
-		}
-		return subtreeRows
 	}
-	finalize(tree.rootID)
+	finalize(tree.rootID, 0)
 
-	// 前序遍历生成稳定的树序列。
-	var walk func(id string)
-	walk = func(id string) {
-		tree.order = append(tree.order, id)
-		for _, cid := range tree.nodes[id].children {
-			walk(cid)
+	// 同一首歌可能落在几个目录里（多个来源各有一份）。子树里不重复计数：按前序看这首歌
+	// 相邻的两次出现，在两处的最近公共祖先上减一，子树求和就正好每首算一次。
+	at := make([]*folderNodeData, len(x.rows))
+	extra := map[*folderNodeData]int{}
+	lca := func(a, b *folderNodeData) *folderNodeData {
+		for depth[a] > depth[b] {
+			a = tree.nodes[a.node.ParentID]
+		}
+		for depth[b] > depth[a] {
+			b = tree.nodes[b.node.ParentID]
+		}
+		for a != b {
+			a, b = tree.nodes[a.node.ParentID], tree.nodes[b.node.ParentID]
+		}
+		return a
+	}
+	for _, id := range tree.order {
+		n := tree.nodes[id]
+		for _, e := range n.direct {
+			if prev := at[e.rowIdx]; prev != nil {
+				extra[lca(prev, n)]++
+			}
+			at[e.rowIdx] = n
 		}
 	}
-	walk(tree.rootID)
+	for i := len(tree.order) - 1; i >= 0; i-- { // 倒着走前序：子目录先于父目录
+		n := tree.nodes[tree.order[i]]
+		total := len(n.direct) - extra[n]
+		for _, cid := range n.children {
+			total += tree.nodes[cid].node.TotalTracks
+		}
+		n.node.TotalTracks = total
+	}
 	return tree
 }
 
@@ -704,7 +729,7 @@ func (l *Library) FolderSubtreePaths(id string) ([]string, bool) {
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, idx := range n.allRowIdx {
+	for _, idx := range ft.subtree(n) {
 		t := x.rows[idx]
 		if p := t.ListPath(); !seen[p] {
 			seen[p] = true

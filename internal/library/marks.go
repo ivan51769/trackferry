@@ -1,8 +1,10 @@
 package library
 
 import (
+	"context"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"trackferry/internal/store"
@@ -79,10 +81,28 @@ func (l *Library) ByListPath(ref string) (store.TrackRow, bool) {
 
 // Mark marks one song of the library, or takes the mark off, while the marks are in use.
 func (l *Library) Mark(path string, on bool) {
+	if id, changed := l.mark(path, on); changed {
+		l.noteMark(id)
+	}
+}
+
+// noteMark tells the clients' sync that a song's heart changed: an online favourite that
+// is a song of the library lights it too, and only this says so.
+func (l *Library) noteMark(id int64) {
+	if l.st == nil {
+		return
+	}
+	version, err := l.st.RecordLibraryChange(context.Background(), store.EntityTrack, strconv.FormatInt(id, 10), store.ChangeUpsert)
+	if err == nil {
+		l.PublishFavorite(version)
+	}
+}
+
+func (l *Library) mark(path string, on bool) (int64, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.marks == nil {
-		return
+		return 0, false
 	}
 	l.marks = maps.Clone(l.marks)
 	if on {
@@ -93,12 +113,14 @@ func (l *Library) Mark(path string, on bool) {
 	x := *l.idx
 	i, ok := x.listIndex(path)
 	if !ok {
-		return
+		return 0, false
 	}
+	was := x.rows[i].Favorite
 	x.rows = slices.Clone(x.rows)
 	x.stored = maps.Clone(x.stored)
 	x.markRow(i, x.marked(i, l.marks) || l.combinedMarks && x.originalMark(i, true))
 	l.idx = &x
+	return x.rows[i].ID, x.rows[i].Favorite != was
 }
 
 // mark shows marks on the index's rows; with nil, the rows as saved come back.

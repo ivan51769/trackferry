@@ -504,6 +504,9 @@ pub struct FolderBreadcrumb {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FolderTreeView {
+    /// 文件夹视图开关；离线镜像只在服务端开着时同步过来，所以总是开着。
+    #[serde(default = "folder_view_enabled")]
+    pub enabled: bool,
     pub available: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub root_id: String,
@@ -511,6 +514,24 @@ pub struct FolderTreeView {
     pub multi_source: bool,
     #[serde(default)]
     pub nodes: Vec<FolderNode>,
+    /// 没给出文件路径的曲库来源；离线时无从得知，留空。
+    #[serde(default)]
+    pub missing_sources: Vec<String>,
+}
+
+fn folder_view_enabled() -> bool {
+    true
+}
+
+/// 文件夹的播放规则，和服务端 `listening` 同形。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FolderListening {
+    #[serde(default)]
+    pub ordered: bool,
+    #[serde(default)]
+    pub remember: bool,
+    #[serde(default)]
+    pub by_title: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -522,6 +543,20 @@ pub struct FolderDetailView {
     pub children: Vec<FolderNode>,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    // 以下和服务端详情同形。规则、随机排除和断点都存在服务端：离线时按默认值给出，
+    // 客户端照常解析，不会因为缺字段把页面当成出错。
+    #[serde(default)]
+    pub list_id: String,
+    #[serde(default)]
+    pub playback_id: String,
+    #[serde(default)]
+    pub listening: FolderListening,
+    #[serde(default)]
+    pub random_excluded: bool,
+    #[serde(default)]
+    pub inherited_random_excluded_from: Option<FolderBreadcrumb>,
+    #[serde(default)]
+    pub resume: Option<serde_json::Value>,
 }
 
 impl Track {

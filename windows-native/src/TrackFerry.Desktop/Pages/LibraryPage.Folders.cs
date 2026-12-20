@@ -34,11 +34,14 @@ public sealed partial class LibraryPage
     }
 
     private int _folderTreeRenderLimit = 240;
+    // 目录树每次都整棵重建：记下键盘焦点在哪一行的哪颗按钮，重建后放回去，不让焦点掉回页首。
+    private string? _treeFocusId;
+    private bool _treeFocusArrow;
     private int _folderChildRenderLimit = 48;
 
     private static readonly FontFamily FluentIconsFont = new("Segoe Fluent Icons");
 
-    private async Task RefreshFoldersTabVisibilityAsync()
+    private async Task RefreshFoldersTabVisibilityAsync(int attempt = 0)
     {
         if (_services.ActiveRepository is not CoreMusicRepository core)
         {
@@ -51,9 +54,18 @@ public sealed partial class LibraryPage
             if (_mode != "wall" || !ReferenceEquals(core, _services.ActiveRepository)) return;
             TabFoldersBtn.Visibility = tree.Enabled && tree.Available ? Visibility.Visible : Visibility.Collapsed;
         }
+        catch (HttpRequestException e) when (e.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            // 服务端没有这项（旧版本）或不让看：确定不显示。
+            TabFoldersBtn.Visibility = Visibility.Collapsed;
+        }
         catch
         {
-            TabFoldersBtn.Visibility = Visibility.Collapsed;
+            // 网络一时不通、服务端正忙：入口保持原样，过一会儿再问，别因为一次失败把文件夹页藏起来。
+            if (attempt >= 3) return;
+            await Task.Delay(TimeSpan.FromSeconds(5 << attempt));
+            if (_mode == "wall" && IsLoaded && ReferenceEquals(core, _services.ActiveRepository))
+                await RefreshFoldersTabVisibilityAsync(attempt + 1);
         }
     }
 
@@ -422,9 +434,13 @@ public sealed partial class LibraryPage
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
                 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, isOpen ? $"收起 {node.Name}" : $"展开 {node.Name}");
+                arrow.Tag = "arrow:" + id;
                 arrow.Click += (_, _) =>
                 {
                     if (!_expandedFolders.Remove(id)) _expandedFolders.Add(id);
+                    _treeFocusId = id;
+                    _treeFocusArrow = true;
                     RenderFolderTreeList();
                 };
                 Grid.SetColumn(arrow, 0);
@@ -483,7 +499,14 @@ public sealed partial class LibraryPage
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
             };
-            labelBtn.Click += async (_, _) => await LoadFoldersViewAsync(id);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(labelBtn, $"{node.Name}，{node.TotalTracks} 首{(isActive ? "，当前目录" : "")}");
+            labelBtn.Tag = "row:" + id;
+            labelBtn.Click += async (_, _) =>
+            {
+                _treeFocusId = id;
+                _treeFocusArrow = false;
+                await LoadFoldersViewAsync(id);
+            };
             Grid.SetColumn(labelBtn, 1);
             rowGrid.Children.Add(labelBtn);
 
@@ -524,10 +547,29 @@ public sealed partial class LibraryPage
             };
             moreBtn.Click += (_, _) =>
             {
+                _treeFocusId = flatRows[shownCount].Node.Id; // 焦点落到新露出来的第一行
+                _treeFocusArrow = false;
                 _folderTreeRenderLimit += 240;
                 RenderFolderTreeList();
             };
             FolderTreeStack.Children.Add(moreBtn);
+        }
+        RestoreTreeFocus();
+    }
+
+    private void RestoreTreeFocus()
+    {
+        if (_treeFocusId is not { } id) return;
+        _treeFocusId = null;
+        var want = (_treeFocusArrow ? "arrow:" : "row:") + id;
+        foreach (var row in FolderTreeStack.Children.OfType<Border>())
+        {
+            if (row.Child is not Grid host || host.Children.FirstOrDefault() is not Grid grid) continue;
+            var target = grid.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Tag, want))
+                ?? grid.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Tag, "row:" + id));
+            if (target == null) continue;
+            DispatcherQueue.TryEnqueue(() => target.Focus(FocusState.Programmatic));
+            return;
         }
     }
 
@@ -758,6 +800,7 @@ public sealed partial class LibraryPage
                         Padding = new Thickness(0),
                         Content = cardStack,
                     };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openBtn, $"打开文件夹 {child.Name}，{child.TotalTracks} 首");
                     openBtn.Click += async (_, _) => await LoadFoldersViewAsync(cid);
                     cardHost.Children.Add(openBtn);
 
@@ -778,6 +821,7 @@ public sealed partial class LibraryPage
                             Content = BuildOpticalPlayGlyph(17, new SolidColorBrush(Microsoft.UI.Colors.White)),
                         };
                         ToolTipService.SetToolTip(quickPlay, $"播放 {child.Name}");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(quickPlay, $"播放 {child.Name}");
                         var recursiveChild = child.DirectTracks == 0;
                         quickPlay.Click += async (_, _) => await PlayFolderTracksAsync(cid, recursiveChild);
                         cardHost.Children.Add(quickPlay);

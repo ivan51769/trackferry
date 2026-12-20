@@ -40,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -300,6 +303,16 @@ internal fun TvFoldersScreen(
     val crumbListState = rememberLazyListState()
 
     var playbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // 放不了和读不出目录分开说：放不了的「重试」要按原样再放一次，不是重读目录。
+    var playError by remember { mutableStateOf("") }
+    var lastPlay by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // 遥控器焦点：换目录时旧卡片随旧目录一起离开，读完新目录要主动落到一个按钮上。
+    // 记住每个目录里上次点进去的子文件夹，返回时回到那张卡片。
+    val focusedChild = remember { mutableMapOf<String, String>() }
+    val heroFocus = remember { FocusRequester() }
+    val childFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val childRow = rememberLazyListState()
     val parentId = detail?.folder?.parentId.orEmpty()
     BackHandler {
         if (parentId.isNotBlank()) {
@@ -314,6 +327,7 @@ internal fun TvFoldersScreen(
         detail = null
         loading = true
         error = ""
+        playError = ""
         try {
             detail = withContext(Dispatchers.IO) { nas.folderDetail(activeId) }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -331,6 +345,26 @@ internal fun TvFoldersScreen(
         }
     }
 
+    LaunchedEffect(detail?.folder?.id, error) {
+        val d = detail
+        withFrameNanos {}
+        if (d == null) {
+            if (error.isNotBlank()) runCatching { retryFocus.requestFocus() }
+            return@LaunchedEffect
+        }
+        val back = focusedChild[d.folder.id]?.let { id -> d.children.indexOfFirst { it.id == id } } ?: -1
+        if (back >= 0) {
+            childRow.scrollToItem(back)
+            withFrameNanos {}
+            if (runCatching { childFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+        if (runCatching { heroFocus.requestFocus() }.isFailure && d.children.isNotEmpty()) {
+            childRow.scrollToItem(0)
+            withFrameNanos {}
+            runCatching { childFocus.requestFocus() }
+        }
+    }
+
     LaunchedEffect(detail?.breadcrumbs?.size, detail?.folder?.id) {
         val last = (detail?.breadcrumbs?.size ?: 0) - 1
         if (last >= 0) crumbListState.animateScrollToItem(last)
@@ -338,6 +372,8 @@ internal fun TvFoldersScreen(
 
     fun launchFolderPlayback(folderId: String, folderName: String, only: String, trackId: Long = 0L, positionMs: Long = 0L, restart: Boolean = false) {
         playbackJob?.cancel()
+        playError = ""
+        lastPlay = { launchFolderPlayback(folderId, folderName, only, trackId, positionMs, restart) }
         playbackJob = scope.launch {
             try {
                 val q = withContext(Dispatchers.IO) {
@@ -350,7 +386,8 @@ internal fun TvFoldersScreen(
                     }
                     val startIdx = if (trackId > 0) q.tracks.indexOfFirst { it.id == trackId } else q.resumeIndex.coerceAtLeast(0)
                     if (startIdx !in q.tracks.indices) {
-                        error = "曲目已移走，请刷新文件夹"
+                        playError = "这首歌已经不在这个文件夹里了"
+                        lastPlay = { reload++ }
                         return@launch
                     }
                     val startPos = if (trackId > 0) positionMs else if (q.resumeIndex >= 0) q.resumePosition else 0L
@@ -359,9 +396,9 @@ internal fun TvFoldersScreen(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: TvHttpError) {
-                if (e.status == 401) revoked() else error = e.message ?: "播放失败"
+                if (e.status == 401) revoked() else playError = e.message ?: "播放失败"
             } catch (e: Exception) {
-                error = e.message ?: "播放失败"
+                playError = e.message ?: "播放失败"
             }
         }
     }
@@ -428,7 +465,13 @@ internal fun TvFoldersScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(error, color = Accent, fontSize = 15.sp)
                 TvButton("回到根目录") { activeId = "" }
-                TvButton("重试") { reload++ }
+                TvButton("重试", Modifier.focusRequester(retryFocus)) { reload++ }
+            }
+        }
+        if (playError.isNotBlank()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(playError, color = Accent, fontSize = 15.sp)
+                lastPlay?.let { again -> TvButton(if (playError.startsWith("这首歌已经不在")) "刷新文件夹" else "再放一次") { again() } }
             }
         }
 
@@ -486,9 +529,12 @@ internal fun TvFoldersScreen(
                 Text(meta, color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 Spacer(Modifier.height(2.dp))
+                // 第一颗按钮接住遥控器焦点（继续上次 / 播放全部 / 播放文件夹，按出现的顺序）
+                var claimed = false
+                val first = { if (claimed) Modifier else Modifier.focusRequester(heroFocus).also { claimed = true } }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (d.remember && d.resumeIndex >= 0 && folder.totalTracks > 0) {
-                        TvButton("继续上次（第 ${d.resumeIndex + 1} 首）", primary = true) {
+                        TvButton("继续上次（第 ${d.resumeIndex + 1} 首）", first(), primary = true) {
                             launchFolderPlayback(
                                 folder.id,
                                 folder.name,
@@ -499,17 +545,18 @@ internal fun TvFoldersScreen(
                         }
                     }
                     if (d.remember && d.resumeIndex >= 0) {
-                        TvButton("从头放") {
+                        TvButton("从头放", first()) {
                             launchFolderPlayback(folder.id, folder.name, if (isPureCategory || d.resumeRecursive) "recursive" else "direct", restart = true)
                         }
                     }
                     if (isPureCategory) {
-                        TvButton("播放全部（${folder.totalTracks} 首）", primary = !(d.remember && d.resumeIndex >= 0)) {
+                        TvButton("播放全部（${folder.totalTracks} 首）", first(), primary = !(d.remember && d.resumeIndex >= 0)) {
                             launchFolderPlayback(folder.id, folder.name, "recursive")
                         }
                     } else if (folder.directTracks > 0) {
                         TvButton(
                             if (isMixed) "播放当前（${folder.directTracks} 首）" else "播放文件夹",
+                            first(),
                             primary = !(d.remember && d.resumeIndex >= 0),
                         ) {
                             launchFolderPlayback(folder.id, folder.name, "direct")
@@ -533,7 +580,9 @@ internal fun TvFoldersScreen(
                 item(key = "tv_subfolders") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("子文件夹（${d.children.size}）", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        val backTo = focusedChild[folder.id]
                         LazyRow(
+                            state = childRow,
                             // 保留遥控器聚焦时的缩放空间。
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -543,7 +592,8 @@ internal fun TvFoldersScreen(
                                     nas = nas,
                                     node = child,
                                     side = if (short) 152.dp else 178.dp,
-                                    onClick = { activeId = child.id },
+                                    modifier = if (child.id == backTo || (backTo == null && child == d.children.first())) Modifier.focusRequester(childFocus) else Modifier,
+                                    onClick = { focusedChild[folder.id] = child.id; activeId = child.id },
                                 )
                             }
                         }
@@ -621,6 +671,7 @@ private fun TvFolderCard(
     nas: NasConnection,
     node: TvFolderNode,
     side: Dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -632,7 +683,7 @@ private fun TvFolderCard(
     ) {
         Surface(
             onClick = onClick,
-            modifier = Modifier
+            modifier = modifier
                 .width(side)
                 .onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(shape),

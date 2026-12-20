@@ -140,10 +140,10 @@ changelog=1.15.0：……            # 应用中心显示，一两句用户看�
 
 | 文件 | 何时出现 | 收集什么 |
 |---|---|---|
-| `wizard/install` | 安装时 | `wizard_cache_dir`、`wizard_music_dir`（都可留空）、`wizard_ipv6`（默认 false） |
+| `wizard/install` | 安装时 | `wizard_cache_dir`、`wizard_music_dir`（都可留空，音乐文件夹要以 `/vol` 开头、不含 `..`）、`wizard_ipv6`（默认 false） |
 | `wizard/upgrade` | 升级时 | 无，只说明数据会保留 |
 | `wizard/uninstall` | 卸载时 | `wizard_delete_data`（保留 / 删除） |
-| `wizard/config` | 应用设置 | `wizard_cache_dir`、`wizard_music_dir`（都可留空）、`wizard_ipv6`（默认 keep：保持现在的设置） |
+| `wizard/config` | 应用设置 | `wizard_cache_dir`（可留空）、`wizard_music_mode`（默认 keep：保持；set：改成 `wizard_music_dir`；clear：不在这里指定）、`wizard_ipv6`（默认 keep：保持现在的设置） |
 
 字段值会变成同名环境变量交给 `cmd/` 下的脚本，所以字段名改动等于改接口。
 缓存目录另外记在 `var/cache_dir`：应用中心平时起停应用时不保证带着向导的值，
@@ -173,13 +173,13 @@ Packing failed. File "uninstall" is not valid due to JSON format or content vali
 | 脚本 | 职责 |
 |---|---|
 | `install_init` | 认 CPU 架构；检查缓存目录（同 `config_init`） |
-| `install_callback` | 确认包里有这台机器架构的程序；建数据目录；记下缓存目录 |
+| `install_callback` | 确认包里有这台机器架构的程序；建数据目录；记下缓存目录、音乐文件夹（`var/music_dir`）和 IPv6 开关 |
 | `upgrade_init` | 停服务 |
 | `upgrade_callback` | 同 `install_callback` 的检查；清掉旧 pid 文件 |
 | `uninstall_init` | 停服务 |
 | `uninstall_callback` | 停服务；选了“删掉”才清空应用数据目录 |
 | `config_init` | 检查缓存目录：完整路径、不是系统目录、不是存储空间根、不在应用数据目录里 |
-| `config_callback` | 记下缓存目录；原本在运行才重启 |
+| `config_callback` | 记下缓存目录；音乐文件夹按 `wizard_music_mode` 处理（keep 不动 `var/music_dir`，set 且填了路径才写，clear 写空文件）；IPv6 选了打开或关闭才改；原本在运行才重启 |
 | **`main`** | `start` / `stop` / `restart` / `status` |
 
 失败时给用户看的那句话写进 `$TRIM_TEMP_LOGFILE`，应用中心会弹出来；
@@ -299,8 +299,9 @@ sudo -u trackferry env TRACKFERRY_CONFIG=/var/apps/trackferry/var/data/config.ya
 **「设置 → 关于」里怎么更新**
 平时等应用中心审核后点「更新」；想早点用上，打开「抢先更新」在页面里直接装，见下面「更新」一节。
 
-**「设置 → 曲库」里音乐文件夹打不开**
-正常。应用包不挂载音乐文件夹，这一项一直是关的。曲库用飞牛音乐，或 Navidrome、Jellyfin、Emby，可以同时开几个。
+**音乐文件夹怎么设**
+安装向导或「应用设置」里填存储空间里的路径（以 `/vol` 开头），再到「应用设置 → 授权目录」把它加上、权限选只读；也可以在 TrackFerry 网页「设置 → 曲库 → 音乐文件夹」里填。两边都填了以网页的为准，之后在应用设置里改成新路径时以新填的为准。
+应用设置里音乐文件夹默认「保持现在的设置」，只改缓存或 IPv6 不会把它清掉。`cmd/main` 只在目录存在且读得到时才把它交给程序（`TRACKFERRY_MUSIC_DIR`），读不到时运行日志写一行提醒，网页里填的目录照旧。
 
 **自动找不到飞牛音乐**
 

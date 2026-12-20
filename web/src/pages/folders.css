@@ -322,6 +322,13 @@
   outline: none;
 }
 
+/* 键盘在目录树里走时，焦点在列表上：把焦点环画在当前那一行。 */
+.folders-tree-list:focus-visible .folders-tree-item.active .folders-tree-pill {
+  outline: 2px solid var(--stone);
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+
 .folders-tree-viewport {
   position: relative;
   width: 100%;
@@ -1591,13 +1598,21 @@
   }
 
   .folder-grid.is-gallery .folder-card-play {
-    opacity: .92;
-    transform: none;
     bottom: 48px;
   }
 
   .folder-grid.is-list {
     grid-template-columns: 1fr;
+  }
+
+}
+
+/* 平板和触屏没有悬停：悬停才露面的播放按钮常显，目录树抽屉里不放快捷播放（点进去再放）。
+   断点和上面隐藏侧栏、换成抽屉的 960 一致。 */
+@media (hover: none), (max-width: 960px) {
+  .folder-grid.is-gallery .folder-card-play {
+    opacity: .92;
+    transform: none;
   }
 
   .folders-tree-quickplay {
@@ -1606,6 +1621,27 @@
 
   .folders-tree-item:hover .folders-tree-count {
     opacity: 1;
+  }
+}
+
+/* 手指点的小按钮：外观不变，点按范围扩到 40px 上下。 */
+@media (pointer: coarse) {
+  .folders-tree-tool,
+  .folders-tree-clear,
+  .folders-tree-arrow {
+    position: relative;
+  }
+
+  .folders-tree-tool::after,
+  .folders-tree-clear::after,
+  .folders-tree-arrow::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+
+  .folders-tree-arrow::after {
+    inset: -8px -6px;
   }
 }
 

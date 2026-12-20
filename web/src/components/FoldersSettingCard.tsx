@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type FolderTreeResponse } from '../api';
 import { SOURCES_CHANGED } from './Feiniu';
 import { Setting, type Light } from './Setting';
@@ -15,12 +15,17 @@ export function FoldersSettingCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 读和开关可能交错：只认最后发出的那次，晚到的旧结果不能盖掉新状态。
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       const data = await api.foldersSummary();
+      if (mine !== seq.current) return;
       setTree(data);
       setError(null);
     } catch (e) {
+      if (mine !== seq.current) return;
       setError((e as ApiError).message);
     }
   }, []);
@@ -34,8 +39,10 @@ export function FoldersSettingCard() {
   const toggle = async (next: boolean) => {
     setBusy(true);
     setError(null);
+    const mine = ++seq.current;
     try {
       const res = await api.setFoldersEnabled(next);
+      if (mine !== seq.current) return;
       setTree((cur) => cur ? { ...cur, enabled: res.folders_enabled, available: res.folders_available } : cur);
       dispatchEvent(new CustomEvent(SOURCES_CHANGED));
     } catch (e) {

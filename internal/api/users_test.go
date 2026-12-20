@@ -586,7 +586,7 @@ func TestListManagersPermissions(t *testing.T) {
 		t.Fatalf("dad batch add: %v", wrote)
 	}
 
-	// 3. 爸爸（非管理者）删歌、改名、改随机排除、删封面、删整个歌单 → 全部 403 list_locked
+	// 3. 爸爸（非管理者）删歌、改名、改随机排除、改播放规则、删封面、删整个歌单 → 全部 403 list_locked
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -595,6 +595,7 @@ func TestListManagersPermissions(t *testing.T) {
 		{http.MethodDelete, "/api/lists/" + listID + "/items", map[string]any{"title": "晴天"}},
 		{http.MethodPatch, "/api/lists/" + listID, map[string]any{"name": "改名"}},
 		{http.MethodPut, "/api/lists/" + listID + "/random-exclusion", map[string]any{"exclude": true}},
+		{http.MethodPut, "/api/lists/" + listID + "/listening", map[string]any{"ordered": true}},
 		{http.MethodDelete, "/api/lists/" + listID + "/cover", nil},
 		{http.MethodDelete, "/api/lists/" + listID, nil},
 	} {

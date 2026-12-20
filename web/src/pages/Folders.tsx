@@ -583,6 +583,7 @@ function FolderTreePanel({
         className="folders-tree-list"
         role="tree"
         aria-label="文件夹目录树"
+        aria-activedescendant={activeIdx >= startIdx && activeIdx < endIdx ? `folders-tree-row-${activeIdx}` : undefined}
         tabIndex={0}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         onKeyDown={onKeyDown}
@@ -607,7 +608,9 @@ function FolderTreePanel({
               return (
                 <div
                   key={row.node.id}
+                  id={`folders-tree-row-${rowIdx}`}
                   role="treeitem"
+                  aria-level={row.depth + 1}
                   aria-expanded={row.hasChildren ? row.expanded : undefined}
                   aria-selected={isActive}
                   data-active={isActive || undefined}
