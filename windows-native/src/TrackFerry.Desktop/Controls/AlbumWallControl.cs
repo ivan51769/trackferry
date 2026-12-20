@@ -1,9 +1,6 @@
 using System.Diagnostics;
-using System.Numerics;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Services;
@@ -26,22 +23,13 @@ public sealed class AlbumWallControl : UserControl
     private readonly StackPanel _tiltedRowsHost;
     private readonly List<WallRowState> _rows = new();
     private readonly UISettings _settings = new();
-    private readonly List<AlbumItem> _expanded = new();
-    private double _builtScale;
-    private XamlRoot? _watchedRoot;
     private AlbumWallMotion _motion = new();
     private FramePacer _pacer;
     private long _lastFrame;
     private bool _rendering;
     private bool _hovered;
 
-    private sealed class WallRowState(Visual visual, UIElement secondCopy, bool reverse)
-    {
-        public Visual Visual { get; } = visual;
-        public UIElement SecondCopy { get; } = secondCopy;
-        public bool Reverse { get; } = reverse;
-        public float LastX { get; set; } = float.NaN;
-    }
+    private sealed record WallRowState(TranslateTransform Transform, UIElement SecondCopy, bool Reverse);
 
     public event EventHandler<AlbumItem>? AlbumClicked;
 
@@ -82,117 +70,57 @@ public sealed class AlbumWallControl : UserControl
 
         Content = _clipViewport;
 
-        Loaded += OnLoaded;
-        Unloaded += OnUnloaded;
-    }
-
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        _settings.AnimationsEnabledChanged += OnMotionPreferenceChanged;
-        AttachRootWatcher();
-        var scale = XamlRoot?.RasterizationScale ?? 1.0;
-        if (_expanded.Count > 0 && Math.Abs(scale - _builtScale) > 0.01)
+        Loaded += (_, _) =>
         {
-            RebuildRows(scale);
-        }
-        Start();
-    }
-
-    private void OnUnloaded(object sender, RoutedEventArgs e)
-    {
-        _settings.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
-        Stop();
-        _hovered = false;
-        DetachRootWatcher();
-    }
-
-    private void AttachRootWatcher()
-    {
-        if (ReferenceEquals(_watchedRoot, XamlRoot)) return;
-        DetachRootWatcher();
-        _watchedRoot = XamlRoot;
-        if (_watchedRoot is not null)
+            _settings.AnimationsEnabledChanged += OnMotionPreferenceChanged;
+            Start();
+        };
+        Unloaded += (_, _) =>
         {
-            _watchedRoot.Changed += OnXamlRootChanged;
-        }
-    }
-
-    private void DetachRootWatcher()
-    {
-        if (_watchedRoot is not null)
-        {
-            _watchedRoot.Changed -= OnXamlRootChanged;
-            _watchedRoot = null;
-        }
-    }
-
-    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
-    {
-        var scale = sender.RasterizationScale;
-        if (_expanded.Count > 0 && Math.Abs(scale - _builtScale) > 0.01)
-        {
-            RebuildRows(scale);
-        }
+            _settings.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
+            Stop();
+            _hovered = false;
+        };
     }
 
     public void SetAlbums(IReadOnlyList<AlbumItem> albums, bool shuffle = false)
     {
         Stop();
         _motion = new AlbumWallMotion();
-        _expanded.Clear();
         _tiltedRowsHost.Children.Clear();
         _rows.Clear();
         if (albums.Count == 0) return;
 
         var source = shuffle ? albums.OrderBy(_ => Random.Shared.Next()).ToList() : albums.ToList();
-        while (_expanded.Count < 30)
+        var expanded = new List<AlbumItem>();
+        while (expanded.Count < 30)
         {
-            _expanded.AddRange(source);
+            expanded.AddRange(source);
         }
-
-        RebuildRows(XamlRoot?.RasterizationScale ?? 1.0);
-        Start();
-    }
-
-    private void RebuildRows(double dpiScale)
-    {
-        _builtScale = dpiScale;
-        _tiltedRowsHost.Children.Clear();
-        _rows.Clear();
-        if (_expanded.Count == 0) return;
-
-        // 按 1.6x 物理尺寸做 WIC 预降采样：既低于 2.0x 避免无 Mipmap 高频闪烁，又留足余量抵消 -2.2° 旋转与悬停放大的二次插值发软。
-        var decodePx = Math.Clamp((int)Math.Round(TileSize * AlbumWallMotion.Zoom * dpiScale * 1.6), 180, 480);
 
         for (var r = 0; r < RowCount; r++)
         {
-            var rowAlbums = _expanded.Where((_, idx) => idx % RowCount == r).ToList();
+            var rowAlbums = expanded.Where((_, idx) => idx % RowCount == r).ToList();
             if (rowAlbums.Count == 0) continue;
 
-            // 两份无缝拼接共用同一份预降采样纹理，减少一半解码与显存开销。
-            var covers = new ImageSource?[rowAlbums.Count];
-            for (var i = 0; i < rowAlbums.Count; i++)
-            {
-                covers[i] = BrandAssets.CoverFor(rowAlbums[i].CoverUri, rowAlbums[i].Title, r * 11 + i, decodePixelWidth: decodePx);
-            }
+            var tx = new TranslateTransform();
 
             var strip = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = TileGap,
                 Height = TileSize,
-                HorizontalAlignment = HorizontalAlignment.Left
+                HorizontalAlignment = HorizontalAlignment.Left,
+                RenderTransform = tx
             };
-            ElementCompositionPreview.SetIsTranslationEnabled(strip, true);
-            var visual = ElementCompositionPreview.GetElementVisual(strip);
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
 
             // 两份首尾拼接实现零接缝循环流动
             for (var copy = 0; copy < 2; copy++)
             {
                 for (var i = 0; i < rowAlbums.Count; i++)
                 {
-                    strip.Children.Add(BuildTile(rowAlbums[i], covers[i]));
+                    var album = rowAlbums[i];
+                    strip.Children.Add(BuildTile(album, r * 11 + i));
                 }
             }
 
@@ -204,11 +132,12 @@ public sealed class AlbumWallControl : UserControl
             };
             _tiltedRowsHost.Children.Add(rowContainer);
 
-            _rows.Add(new WallRowState(visual, strip.Children[rowAlbums.Count], r % 2 == 1));
+            _rows.Add(new WallRowState(tx, strip.Children[rowAlbums.Count], r % 2 == 1));
         }
+        Start();
     }
 
-    private UIElement BuildTile(AlbumItem album, ImageSource? coverSource)
+    private UIElement BuildTile(AlbumItem album, int seedIdx)
     {
         var overlayBg = new LinearGradientBrush
         {
@@ -252,7 +181,7 @@ public sealed class AlbumWallControl : UserControl
         var root = new Grid { Width = TileSize, Height = TileSize };
         root.Children.Add(new Image
         {
-            Source = coverSource,
+            Source = BrandAssets.CoverFor(album.CoverUri, album.Title, seedIdx),
             Stretch = Stretch.UniformToFill
         });
         root.Children.Add(caption);
@@ -326,11 +255,10 @@ public sealed class AlbumWallControl : UserControl
             // 以第二份首张的实际排版位置为周期，包含非整数 DPI 下的间距取整。
             var period = row.SecondCopy.ActualOffset.X;
             if (period <= 0) continue;
-            var (x, _) = _motion.Offset(period, row.Reverse, dpiScale);
-            var fx = (float)x;
-            if (row.LastX == fx) continue;
-            row.LastX = fx;
-            row.Visual.Properties.InsertVector3("Translation", new Vector3(fx, 0f, 0f));
+            var (x, y) = _motion.Offset(period, row.Reverse, dpiScale);
+            if (row.Transform.X == x && row.Transform.Y == y) continue;
+            row.Transform.X = x;
+            row.Transform.Y = y;
         }
     }
 }
