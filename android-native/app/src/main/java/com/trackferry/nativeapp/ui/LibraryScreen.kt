@@ -560,13 +560,14 @@ private fun LibraryHomeContent(
     val isLive = AdminApiHelper.rememberIsLive(app)
     val fling = rememberIosFlingBehavior()
     var missingCount by remember { mutableStateOf(0) }
-    var foldersReady by remember { mutableStateOf(false) }
+    val foldersEntry = LocalFoldersEntry.current
+    var foldersReady by remember { mutableStateOf(foldersEntry ?: false) }
     val listen = LocalListening.current
     LaunchedEffect(app, isLive, library.catalogRevision) {
         if (isLive && app != null) {
             launch { app.networkRepository.refreshPlaylists() }
         }
-        if (app != null) {
+        if (app != null && foldersEntry == null) {
             launch {
                 val tree = app.networkRepository.loadFoldersTree(summary = true).getOrNull()
                 foldersReady = tree != null && tree.enabled && tree.available
@@ -782,7 +783,8 @@ private fun LibraryHomeContent(
                     }
                 }
                 if (foldersReady) {
-                    Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
+                    // 网页是标题区 6px 行距加入口上边距 10px
+                    Spacer(Modifier.height(DesignTokens.Layout.space3xlDp))
                     LiquidGlassSurface(
                         shape = RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp),
                         elevation = 0.dp,

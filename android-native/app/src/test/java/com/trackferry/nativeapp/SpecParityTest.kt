@@ -35,6 +35,7 @@ import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
 import com.trackferry.nativeapp.ui.MoreHomeContent
 import com.trackferry.nativeapp.ui.LocalListening
+import com.trackferry.nativeapp.ui.LocalFoldersEntry
 import com.trackferry.nativeapp.ui.SheetRoute
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
@@ -381,6 +382,7 @@ class SpecParityTest {
                 CompositionLocalProvider(
                     LocalGlassBlurEnabled provides false,
                     LocalListening provides listen,
+                    LocalFoldersEntry provides true, // 网页演示曲库有文件夹，入口在搜索框下
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         LibraryScreen(

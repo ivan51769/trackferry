@@ -171,6 +171,9 @@ data class TrackFerryActions(
 val LocalTrackFerryActions = staticCompositionLocalOf<TrackFerryActions?> { null }
 internal val LocalListening = staticCompositionLocalOf { false }
 
+/** 曲库页「按文件夹浏览」入口是否显示；null 时向服务端问。设计比对测试里没有服务端，用它直接给出。 */
+internal val LocalFoldersEntry = staticCompositionLocalOf<Boolean?> { null }
+
 /** 当前保活 Tab 是否处于前台可见状态；后台 Tab 为 false 时冻结所有无限动画与高频订阅。 */
 val LocalTabActive = compositionLocalOf { true }
 
