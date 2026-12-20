@@ -3,6 +3,7 @@ import { api, ApiError, type Device, type FolderBreadcrumb, type FolderDetailRes
 import { Cover } from '../components/Cover';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
+import { ListAbout } from '../components/ListAbout';
 import { Pick } from '../components/Pick';
 import { Play, PlaybackTarget, playGlyph, usePlayOn } from '../components/Play';
 import { Sheet } from '../components/Sheet';
@@ -1061,6 +1062,7 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
                       </span>
                     )}
                   </div>
+                  <ListAbout about={detail.about} />
                 </div>
                 <div className="folder-hero-actions">
                   {isPureCategory && playAll && (

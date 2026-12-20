@@ -584,6 +584,7 @@ public sealed partial class LibraryPage
         if (folder.DirectTracks > 0) metaParts.Add($"{folder.DirectTracks:N0} 首本层歌曲");
         if (folder.TotalTracks > folder.DirectTracks) metaParts.Add($"共 {folder.TotalTracks:N0} 首");
         FolderHeroMeta.Text = string.Join(" · ", metaParts);
+        FolderAboutView.Show(detail.About, p);
 
         var activeRules = new List<string>();
         if (detail.RandomExcluded) activeRules.Add("不参与随机");

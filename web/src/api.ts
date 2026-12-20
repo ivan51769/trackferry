@@ -128,7 +128,7 @@ export interface Controls { state: 'playing' | 'paused' | 'idle'; volume: number
 export interface Prep { state?: 'ready' | 'asking' | 'dead'; why?: string; as?: { source: string; origin?: string; key: string } }
 /** A song that comes: where it stands on the list, or which wish it is. */
 export interface Coming { wish?: number; at: number; id: number; title: string; artist: string; cover?: string; duration_ms?: number; source?: string; origin?: string; online?: string; prep?: Prep }
-export interface Queue { on: boolean; list: string; total: number; aside: boolean; mode: PlayMode | ''; wishes: Coming[]; songs: Coming[]; left: number }
+export interface Queue { on: boolean; list: string; total: number; aside: boolean; mode: PlayMode | ''; wishes: Coming[]; songs: Coming[]; left: number; /** 这串歌怎么来的：谁在哪放起来的、为什么这个顺序。 */ about?: ListAbout }
 export interface HereListed { id: number; online?: string; ref?: string; source?: string; origin?: string; title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number }
 
 export type Mode = 'off' | 'observe' | 'takeover';
@@ -520,6 +520,8 @@ export interface FolderTreeResponse {
   missing_sources?: string[];
 }
 
+/** 列表的来历：怎么来的、歌从哪来、为什么这么排，服务端统一写好。 */
+export interface ListAbout { summary: string; points?: string[] }
 export interface FolderDetailResponse {
   folder: FolderNode;
   breadcrumbs: FolderBreadcrumb[];
@@ -530,6 +532,7 @@ export interface FolderDetailResponse {
   random_excluded: boolean;
   inherited_random_excluded_from?: FolderBreadcrumb | null;
   resume?: PlaylistResume | null;
+  about?: ListAbout;
 }
 export type LibraryKind = 'feiniu' | 'navidrome' | 'jellyfin' | 'emby';
 /** 除飞牛音乐外能当曲库的服务器。 */
@@ -1148,7 +1151,7 @@ export const api = {
   linkLibraryServer: (kind: MediaKind, d: { url: string; user: string; password?: string; key?: string }) => request<{ report: MediaReport; libraries?: MediaView[]; sources?: LibrarySources }>('POST', `/api/library/servers/${kind}`, d),
   unlinkLibraryServer: (kind: MediaKind) => request<{ libraries: MediaView[]; sources: LibrarySources }>('DELETE', `/api/library/servers/${kind}`),
   shelf: () => request<Shelf>('GET', '/api/library/shelf'),
-  album: (id: string, order?: 'title') => request<{ album: Album; tracks: Track[]; listening?: PlaylistListening; random_excluded?: boolean; resume?: PlaylistResume | null }>('GET', `/api/library/albums/${encodeURIComponent(id)}${order ? `?order=${order}` : ''}`),
+  album: (id: string, order?: 'title') => request<{ album: Album; tracks: Track[]; listening?: PlaylistListening; random_excluded?: boolean; resume?: PlaylistResume | null; about?: ListAbout }>('GET', `/api/library/albums/${encodeURIComponent(id)}${order ? `?order=${order}` : ''}`),
   artist: (name: string) => request<{ artist?: Artist; tracks: Track[] | null }>('GET', `/api/library/artist?name=${encodeURIComponent(name)}`),
   artists: (page: number, sort: 'name' | 'tracks' | 'added', signal: AbortSignal) =>
     request<CatalogPage<Artist>>('GET', `/api/library/artists?page=${page}&sort=${sort}`, undefined, signal),
@@ -1262,14 +1265,14 @@ export const api = {
   setListening: (p: Partial<Omit<Listening, 'clock'>>) => request<Listening>('PUT', '/api/listening', p),
   me: () => request<{ name: string }>('GET', '/api/me'),
   rename: (name: string) => request<{ name: string }>('PUT', '/api/me', { name }),
-  favorites: (from = 0, source = '', limit = 0) => request<{ tracks: Track[] | null; entries?: ListEntry[]; total: number; sources?: PlaylistSource[]; unavailable?: PlaylistSource[] | null }>('GET', `/api/library/favorites?from=${from}&source=${encodeURIComponent(source)}${limit ? `&limit=${limit}` : ''}`),
+  favorites: (from = 0, source = '', limit = 0) => request<{ tracks: Track[] | null; entries?: ListEntry[]; total: number; sources?: PlaylistSource[]; unavailable?: PlaylistSource[] | null; about?: ListAbout }>('GET', `/api/library/favorites?from=${from}&source=${encodeURIComponent(source)}${limit ? `&limit=${limit}` : ''}`),
   playlists: (source?: string) => request<{ playlists: ListInfo[]; sources?: PlaylistSource[]; unavailable?: PlaylistSource[] | null; linked?: boolean; home?: ListsHome['home']; writable?: boolean }>('GET', `/api/library/playlists${source ? `?source=${encodeURIComponent(source)}` : ''}`),
-  playlist: (guid: string) => request<{ name: string; coverId?: string; local: boolean; from?: string; deletable?: boolean; tracks: Track[]; entries: ListEntry[]; total: number; random_excluded: boolean; listening: PlaylistListening; resume?: PlaylistResume | null; read_only?: boolean; can_manage?: boolean; managers?: ListManager[] }>('GET', `/api/library/playlists/${encodeURIComponent(guid)}`),
+  playlist: (guid: string) => request<{ name: string; coverId?: string; local: boolean; from?: string; deletable?: boolean; tracks: Track[]; entries: ListEntry[]; total: number; random_excluded: boolean; listening: PlaylistListening; resume?: PlaylistResume | null; read_only?: boolean; can_manage?: boolean; managers?: ListManager[]; about?: ListAbout }>('GET', `/api/library/playlists/${encodeURIComponent(guid)}`),
   setPlaylistListening: (id: string, rules: PlaylistListening) => request<PlaylistListening>('PUT', `/api/lists/${encodeURIComponent(id)}/listening`, rules),
   setRandomExcluded: (id: string, exclude: boolean) => request<{ random_excluded: boolean }>('PUT', `/api/lists/${encodeURIComponent(id)}/random-exclusion`, { exclude }),
   listCovers: () => request<{ ids: string[] }>('GET', '/api/lists/covers'),
   listCover: (id: string, file?: File) => request<void>(file ? 'PUT' : 'DELETE', `/api/lists/${encodeURIComponent(id)}/cover`, file),
-  listDetail: (id: string) => request<{ list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary; random_excluded: boolean; can_manage?: boolean; managers?: ListManager[] }>('GET', `/api/lists/${encodeURIComponent(id)}`),
+  listDetail: (id: string) => request<{ list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary; random_excluded: boolean; can_manage?: boolean; managers?: ListManager[]; about?: ListAbout }>('GET', `/api/lists/${encodeURIComponent(id)}`),
   deleteList: (id: string) => request<void>('DELETE', `/api/lists/${encodeURIComponent(id)}`),
   importList: (name: string, items: { title: string; artist: string }[]) => request<{ list: ListInfo; added: number; cut: number; summary: ListSummary }>('POST', '/api/lists/import', { name, items }),
   neteaseLists: () => request<{ lists: ListInfo[]; linked: boolean }>('GET', '/api/lists/netease'),

@@ -1484,6 +1484,8 @@ public sealed partial class MainWindow : Window
         ShowToast("已停止播放");
     }
 
+    private readonly ListAboutView _queueAbout = new();
+
     private void RenderQueueDrawer()
     {
         var palette = _services.ThemeManager.CurrentPalette;
@@ -1500,6 +1502,11 @@ public sealed partial class MainWindow : Window
         QueueCountText.Text = $"{where} · {modeName} · {store.QueueTotalCount} 首";
 
         QueueItemsPanel.Children.Clear();
+        // 这串歌怎么来的：音箱的由服务端说（谁在哪放的、小爱听到了什么、为什么这个顺序），本机的就是在这里点的
+        var local = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop;
+        _queueAbout.Show(local ? (store.Queue.Count > 0 ? ListAboutView.Here(store.PlaybackModeWire) : null) : store.ActiveRemoteSnapshot?.About, palette);
+        _queueAbout.Margin = new Thickness(4, 0, 0, 8);
+        QueueItemsPanel.Children.Add(_queueAbout);
         var cur = store.CurrentTrack;
         var curIdx = store.CurrentQueueIndex;
         if (store.HasPreviousQueuePage || store.HasNextQueuePage)

@@ -798,7 +798,9 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	}
 	// 和网页送歌一样记下是哪首：切换输出、电视跟随、接着放都要从这里读，语音点的歌缺了它就当成不是我们的。
 	req := Request{DeviceID: c.DeviceID, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, StartAt: offset, Trace: tr, Answer: utf8.RuneCountInString(c.Answer), Song: songOf(rt, t), PlaybackEvent: d.playbackEvents(c.DeviceID, rt, rt.List)}
+	since := time.Now().UnixMilli()
 	d.goesOn(&req, rt, false)
+	d.heard(c.DeviceID, c.Query, since)
 	if _, err := d.Engine.Start(ctx, req); err != nil {
 		d.Drop(c.DeviceID)
 		d.Log.Warn("接管　没有开始", "原因", err)

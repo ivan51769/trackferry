@@ -149,6 +149,7 @@ data class FolderDetailPayload(
     val inheritedFrom: FolderBreadcrumbPayload? = null,
     val resume: FolderResumePayload? = null,
     val playbackId: String = "",
+    val about: ListAbout? = null,
 ) {
     fun indexFor(saved: FolderResumePayload?): Int = when {
         saved == null -> if (tracks.isEmpty()) -1 else 0
@@ -1023,6 +1024,7 @@ class ClientApiService(
             randomExcluded = obj.optBoolean("random_excluded", false),
             inheritedFrom = inherited,
             resume = resume,
+            about = ListAbout.from(obj),
         )
     }
 
@@ -2207,6 +2209,7 @@ class ClientApiService(
                 items = items,
                 key = key,
                 summary = summary,
+                about = ListAbout.from(obj),
             )
         }
 

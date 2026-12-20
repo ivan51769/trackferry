@@ -105,6 +105,8 @@ public interface ITrackFerryApiClient : IDisposable
     Task<IReadOnlyList<ChartPlatformInfo>> GetChartPlatformsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<ChartDetailInfo>> GetChartsOfPlatformAsync(string platform, CancellationToken ct = default);
     Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default);
+    /// <summary>列表的来历说明（GET /api/client/v1/lists/{id}/about）；读不到给 null。</summary>
+    Task<ListAboutModel?> GetListAboutAsync(string listId, CancellationToken ct = default);
     /// <summary>单曲开播后跟上的随机歌（GET /api/here?source=random，ListRules.Follow 首），各端同一个来源。</summary>
     Task<IReadOnlyList<TrackItem>> GetFollowTracksAsync(CancellationToken ct = default);
     Task<ApiActionResult> SaveChartAsPlaylistAsync(string platform, string chartKey, string name = "", CancellationToken ct = default);

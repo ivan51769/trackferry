@@ -1293,6 +1293,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var currentIndex = -1;
                 List<RemoteQueuePick?>? picks = null;
                 var total = -1;
+                ListAboutModel? about = null;
                 var left = 0;
                 long runId = 0;
                 string? playlistId = null;
@@ -1354,6 +1355,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var songPicks = ParseQueuePicks(r, "songs");
                         total = GetInt(r, "total", -1);
                         left = GetInt(r, "left", 0);
+                        about = ListAboutModel.From(r);
                         // 和网页、手机一样按服务端分页往后读，读到想看的条数为止（每页 ListRules.Page 首）
                         while (left > 0 && songRows.Count < want)
                         {
@@ -1394,7 +1396,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                 }
                 return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks,
-                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left);
+                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about);
             }
         }
         catch
@@ -2177,6 +2179,18 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     {
         using var doc = await GetJsonAsync("/api/here?source=random", ct);
         return doc is null ? Array.Empty<TrackItem>() : ParseRemoteQueueItems(doc.RootElement, "songs");
+    }
+
+    public async Task<ListAboutModel?> GetListAboutAsync(string listId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(listId)) return null;
+        try
+        {
+            using var doc = await GetJsonAsync($"/api/client/v1/lists/{Uri.EscapeDataString(listId)}/about", ct);
+            return doc is null ? null : ListAboutModel.From(doc.RootElement);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
     }
 
     public async Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default)

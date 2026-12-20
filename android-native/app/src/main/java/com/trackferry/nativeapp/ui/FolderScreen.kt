@@ -790,6 +790,7 @@ fun FolderBrowseScreen(
                                                     }
                                                 }
                                             }
+                                            ListAboutBlock(d.about)
 
                                             FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),

@@ -64,7 +64,19 @@ type listSong struct {
 // the songs of the library and the online ones together, as the list shows them. A song neither
 // the library nor any platform has is left out. Every output — this browser, a speaker, a
 // television — plays the same list from this. only "library" keeps the library's songs of it.
-func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string) (list string, songs []listSong, ok bool) {
+func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string) (string, []listSong, bool) {
+	list, songs, _, ok := s.collectList(w, r, source, id, name, picks, only, order)
+	return list, songs, ok
+}
+
+// listSource is the list a queue was made of, for saying where it came from.
+type listSource struct {
+	list    lists.List
+	entries []lists.Entry
+}
+
+// collectList is collectSongs that also gives the list played through, when it is one.
+func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string) (list string, songs []listSong, from *listSource, ok bool) {
 	var es []lists.Entry
 	switch {
 	case source == "playlist":
@@ -80,6 +92,7 @@ func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id
 		}
 		list = l.Title()
 		es = all
+		from = &listSource{l, all}
 	case source == "favorites" && s.Lists != nil:
 		all, _, err := s.Lists.FavoritesView(r.Context(), id)
 		if err != nil {
@@ -88,6 +101,7 @@ func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id
 		}
 		slices.Reverse(all)
 		list, es = "我的收藏", all
+		from = &listSource{lists.List{ID: "favorites", Local: s.Lists.Home() == lists.HomeLocal}, all}
 	case source == "folder":
 		if only != "" && only != "direct" && only != "recursive" {
 			writeError(w, 400, "bad_scope", "请选择本层歌曲或包含子目录")
@@ -115,18 +129,25 @@ func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id
 			writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
 			return
 		}
-		return list, songs, true
+		return list, songs, &listSource{list: lists.List{ID: lists.FolderKey(node.ID)}}, true
 	default:
 		var ids []int64
 		if list, ids, ok = s.collect(w, r, source, id, name, picks, order); !ok {
 			return
 		}
+		var albumEntries []lists.Entry
 		for _, id := range ids {
 			if t, ok := s.Library.Track(id); ok {
 				songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
+				if source == "album" {
+					albumEntries = append(albumEntries, lists.Entry{State: lists.StateLibrary, Track: &t})
+				}
 			}
 		}
-		return list, songs, len(songs) > 0
+		if source == "album" && id != "" {
+			from = &listSource{lists.List{ID: lists.AlbumKey(id)}, albumEntries}
+		}
+		return list, songs, from, len(songs) > 0
 	}
 	// What the list keeps of its online songs is what finds them when their turn comes.
 	s.Lists.Prepare(context.WithoutCancel(r.Context()), es)
@@ -166,7 +187,7 @@ func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id
 		writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
 		return
 	}
-	return list, songs, true
+	return list, songs, from, true
 }
 
 // startOf is where a list starts: the song named by its ref or its library id; -1 when neither

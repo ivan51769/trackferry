@@ -111,6 +111,7 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 
 	dev("GET "+clientAPI+"/playlists", s.clientPlaylists)
 	dev("GET "+clientAPI+"/playlists/{id}", s.clientPlaylistDetail)
+	dev("GET "+clientAPI+"/lists/{id}/about", s.clientListAbout)
 	dev("PUT "+clientAPI+"/playlists/{id}/progress", s.clientPlaylistProgress)
 	dev("PUT "+clientAPI+"/lists/{id}/listening", s.listListening)
 	dev("PUT "+clientAPI+"/lists/{id}/random-exclusion", s.listRandomExclusion)

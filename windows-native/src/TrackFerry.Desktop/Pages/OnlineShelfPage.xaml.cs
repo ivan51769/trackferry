@@ -104,6 +104,7 @@ public sealed partial class OnlineShelfPage : Page
 
         var src = string.IsNullOrWhiteSpace(d.SourceName) ? _shelf.SourceName : d.SourceName;
         WhenText.Text = $"曲目来自{(string.IsNullOrWhiteSpace(src) ? "在线平台" : src)}；曲库有的放曲库的，放不了的换一家在线音源";
+        AboutView.Show(d.About, _services.ThemeManager.CurrentPalette);
 
         var playable = _onlyLibrary ? d.Library : d.Library + d.Online;
         PlayAllLabel.Text = _onlyLibrary ? $"播放这 {d.Library} 首" : $"播放全部 {playable} 首";

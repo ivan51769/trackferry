@@ -314,6 +314,8 @@ data class ChartBoard(
     val items: List<ChartItem>,
     val key: String = "",
     val summary: SyncedPlaylistSummary? = null,
+    /** 榜单的来历说明，服务端写好。 */
+    val about: com.trackferry.nativeapp.network.ListAbout? = null,
 )
 
 @Immutable

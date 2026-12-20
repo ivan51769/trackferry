@@ -573,6 +573,10 @@ fun ChartsScreen(
                     color = palette.ink3,
                     fontSize = DesignTokens.TypeSize.micro,
                 )
+                activeBoard.about?.let {
+                    Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+                    ListAboutBlock(it)
+                }
                 if (!activePlatform.playsDirectly) {
                     Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
                     Text(

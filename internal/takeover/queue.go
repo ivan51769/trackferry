@@ -48,6 +48,8 @@ type queue struct {
 	mode       string         // mode inherited during handoff; blank uses the output preference
 	playlistID string
 	sessionMS  int64
+	said       string     // what Xiao AI heard when the list was asked for by voice
+	startedMS  int64      // when the list began, for saying where it came from
 	move       sync.Mutex // one move at a time
 
 	wishes    []Wish         // asked for by hand, before the list goes on
@@ -304,6 +306,16 @@ type Listing struct {
 	Aside  bool // what plays was asked for by hand
 	Wishes []Wish
 	Songs  []ListedSlot
+
+	// Where the list came from, for people.
+	Web        bool   // put on from a page or an app, not by voice
+	By         string // the device that put it on, when it said
+	Said       string // what Xiao AI heard
+	PlaylistID string
+	StartedMS  int64
+	ListMode   string // the order the list itself asks for; blank: the speaker's
+	Drift      bool   // random songs follow when it ends
+	Online     int    // songs of it the library does not have
 }
 
 // Listing tells what comes; false when no song of ours is on.
@@ -315,7 +327,13 @@ func (d *Dispatcher) Listing(ctx context.Context, dev string) (Listing, bool) {
 	if q == nil {
 		return Listing{}, false
 	}
-	out := Listing{List: q.list, Total: len(q.ids), Aside: q.aside, Wishes: slices.Clone(q.wishes), Songs: []ListedSlot{}}
+	out := Listing{List: q.list, Total: len(q.ids), Aside: q.aside, Wishes: slices.Clone(q.wishes), Songs: []ListedSlot{},
+		Web: q.web, By: q.by, Said: q.said, PlaylistID: q.playlistID, StartedMS: q.startedMS, ListMode: q.mode, Drift: q.drift}
+	for _, id := range q.ids {
+		if id < 0 {
+			out.Online++
+		}
+	}
 	if q.solo {
 		out.List, out.Total = "", 1
 		return out, true
@@ -587,7 +605,19 @@ func (d *Dispatcher) enqueue(q *queue) {
 	if d.queues == nil {
 		d.queues = map[string]*queue{}
 	}
+	if q.startedMS == 0 {
+		q.startedMS = time.Now().UnixMilli()
+	}
 	d.queues[q.dev] = q
+}
+
+// heard keeps what Xiao AI heard with the list it started, if that list began at or after since.
+func (d *Dispatcher) heard(dev, said string, since int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if q := d.queues[dev]; q != nil && q.startedMS >= since && q.said == "" {
+		q.said = said
+	}
 }
 
 func (d *Dispatcher) queued(dev string) *queue {

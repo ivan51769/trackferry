@@ -65,6 +65,7 @@ import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.network.AdminApiHelper
 import com.trackferry.nativeapp.network.ClientApiService
+import com.trackferry.nativeapp.network.ListAbout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -854,11 +855,13 @@ internal fun NeteasePlaylistDetailScreen(
     var shownFrom by remember(playlist.id) { mutableStateOf(online?.from.orEmpty()) }
     var shownCover by remember(playlist.id) { mutableStateOf(playlist.coverUrl) }
     var shownSource by remember(playlist.id) { mutableStateOf(online?.source.orEmpty()) }
+    var about by remember(playlist.id) { mutableStateOf<ListAbout?>(null) }
 
     LaunchedEffect(playlist.id, isLive, syncNonce) {
         if (!isLive || app == null) return@LaunchedEffect
         val encId = URLEncoder.encode(playlist.id, "UTF-8").replace("+", "%20")
         AdminApiHelper.requestJson(app, "GET", "/api/lists/$encId").onSuccess { root ->
+            about = ListAbout.from(root)
             randomExcluded = root.optBoolean("random_excluded", false)
             root.optJSONObject("listening")?.let { l ->
                 orderedOnce = l.optBoolean("ordered", false)
@@ -1083,6 +1086,7 @@ internal fun NeteasePlaylistDetailScreen(
                         color = palette.ink3,
                         fontSize = DesignTokens.TypeSize.caption,
                     )
+                    ListAboutBlock(about)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -1927,6 +1931,7 @@ internal fun PlaylistDetailScreen(
     var resumeTrackId by remember(playlist.id) { mutableStateOf("") }
     // remoteTracks 到手时服务端是否已按标题排好：排好的直接用，进度里的序号才对得上
     var remoteByTitle by remember(playlist.id) { mutableStateOf(false) }
+    var about by remember(playlist.id) { mutableStateOf<ListAbout?>(null) }
 
     val listGuid = playlist.guid.ifBlank { playlist.id }
     val actions = LocalTrackFerryActions.current
@@ -1937,6 +1942,7 @@ internal fun PlaylistDetailScreen(
         if (!isLive || app == null) return
         val encId = URLEncoder.encode(listGuid, "UTF-8").replace("+", "%20")
         AdminApiHelper.requestJson(app, "GET", "/api/library/playlists/$encId").onSuccess { root ->
+            about = ListAbout.from(root)
             val listName = root.optJSONObject("list")?.optString("name").orEmpty().ifBlank { root.optString("name") }
             listName.takeIf { it.isNotBlank() }?.let { displayName = it }
             randomExcluded = root.optBoolean("random_excluded", false)
@@ -2125,7 +2131,9 @@ internal fun PlaylistDetailScreen(
                             )
                         }
                     }
-                    if (playlist.managersLabel.isNotBlank()) {
+                    if (about != null) {
+                        ListAboutBlock(about)
+                    } else if (playlist.managersLabel.isNotBlank()) {
                         Text(
                             text = "由 ${playlist.managersLabel} 管理",
                             color = palette.ink3,
@@ -2358,6 +2366,14 @@ internal fun FavoritesDetailScreen(
 ) {
     val palette = LocalPalette.current
     val playable = remember(tracks) { tracks.filterNot { it.sourceKey == "missing" } }
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as? TrackFerryApp }
+    val isLive = AdminApiHelper.rememberIsLive(app)
+    var about by remember { mutableStateOf<ListAbout?>(null) }
+    LaunchedEffect(isLive, tracks.size) {
+        if (!isLive || app == null) return@LaunchedEffect
+        AdminApiHelper.requestJson(app, "GET", "/api/library/favorites?limit=1").onSuccess { about = ListAbout.from(it) }
+    }
     val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
 
     LazyColumn(
@@ -2420,6 +2436,7 @@ internal fun FavoritesDetailScreen(
                         )
                     }
                 }
+                ListAboutBlock(about)
             }
         }
         if (status != null) {
@@ -2492,11 +2509,13 @@ internal fun AlbumDetailScreen(
     var resumeIdx by remember(album.id) { mutableStateOf(-1) }
     var resumePosMs by remember(album.id) { mutableStateOf(0L) }
     val albumListId = remember(album.id) { "libalbum:${album.id}" }
+    var about by remember(album.id) { mutableStateOf<ListAbout?>(null) }
 
     suspend fun refreshAlbumMeta() {
         if (!isLive || app == null) return
         val encAlbId = URLEncoder.encode(album.id, "UTF-8").replace("+", "%20")
         AdminApiHelper.requestJson(app, "GET", "/api/library/albums/$encAlbId").onSuccess { root ->
+            about = ListAbout.from(root)
             randomExcluded = root.optBoolean("random_excluded", false)
             root.optJSONObject("listening")?.let { l ->
                 orderedOnce = l.optBoolean("ordered", false)
@@ -2650,6 +2669,7 @@ internal fun AlbumDetailScreen(
                     }
                 }
             }
+            ListAboutBlock(about)
             if (resumeTrack != null) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),

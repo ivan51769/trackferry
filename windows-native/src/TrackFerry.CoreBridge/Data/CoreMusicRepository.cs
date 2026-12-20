@@ -966,19 +966,19 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;
     }
 
-    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered, ListAboutModel? About)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false);
+        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, null);
         using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}", ct).ConfigureAwait(false);
         if (doc is null) throw new InvalidOperationException("歌单读取失败，请重新加载");
         var tracks = ParseCollection(doc.RootElement);
         var (index, position) = ParseResume(doc.RootElement, tracks);
-        return (tracks, index, position, ListeningRule(doc.RootElement, "ordered"));
+        return (tracks, index, position, ListeningRule(doc.RootElement, "ordered"), ListAboutModel.From(doc.RootElement));
     }
 
-    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Remember, bool Ordered)> GetAlbumDetailAsync(string albumId, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Remember, bool Ordered, ListAboutModel? About)> GetAlbumDetailAsync(string albumId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false);
+        if (IsSandboxMode) return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false, null);
         try
         {
             using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString($"libalbum:{albumId}")}", ct).ConfigureAwait(false);
@@ -987,7 +987,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var tracks = ParseCollection(doc.RootElement);
                 var remember = ListeningRule(doc.RootElement, "remember");
                 var (index, position) = remember ? ParseResume(doc.RootElement, tracks) : (-1, TimeSpan.Zero);
-                return (tracks, index, position, remember, ListeningRule(doc.RootElement, "ordered"));
+                return (tracks, index, position, remember, ListeningRule(doc.RootElement, "ordered"), ListAboutModel.From(doc.RootElement));
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -995,7 +995,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         {
             // 服务端离线或专辑暂未同步时退回本地曲库缓存。
         }
-        return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false);
+        return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false, null);
     }
 
     /// <summary>列表自己的播放设置：ordered 按顺序放一次，remember 记住进度。</summary>
@@ -1365,7 +1365,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             SumOf("online", x => x.State == "online"),
             sum.ValueKind == JsonValueKind.Object ? GetInt(sum, "by_name") : 0,
             SumOf("missing", x => x.State == "missing"),
-            entries);
+            entries,
+            ListAboutModel.From(root));
     }
 
     /// <summary>只读列表里曲库没有的歌，CSV 文本；取不到给 null。</summary>

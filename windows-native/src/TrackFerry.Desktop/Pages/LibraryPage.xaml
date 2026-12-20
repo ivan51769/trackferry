@@ -414,6 +414,7 @@
                                         <TextBlock x:Name="FolderHeroTitle" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
                                         <TextBlock x:Name="FolderHeroMeta" FontSize="13.5" Foreground="{ThemeResource TfInk2Brush}" />
                                         <TextBlock x:Name="FolderHeroRuleHint" FontSize="12.5" Foreground="{ThemeResource TfStoneBrush}" Visibility="Collapsed" />
+                                        <controls:ListAboutView x:Name="FolderAboutView" />
                                         <StackPanel x:Name="FolderHeroActions" Orientation="Vertical" HorizontalAlignment="Left" Spacing="6" Margin="0,6,0,0" />
                                     </StackPanel>
                                 </Grid>

@@ -125,6 +125,7 @@
                     <StackPanel Spacing="6">
                         <TextBlock x:Name="ChartWhenText" Text="网易云 · 刚刚更新" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                         <TextBlock x:Name="ChartNoteText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <controls:ListAboutView x:Name="AboutView" />
                     </StackPanel>
                 </StackPanel>
                 </ScrollViewer>

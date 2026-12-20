@@ -61,7 +61,19 @@ internal data class NasTrack(val id: Long, val title: String, val artist: String
                              val cover: String = "", val online: String = "", val source: String = "", val restricted: Boolean = false, val note: String = "", val dead: String = "",
                              val origin: String = "", val byName: Boolean = false)
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
-                                   val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false)
+                                   val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false,
+                                   val about: ListAbout? = null)
+/** 列表的来历：怎么来的、歌从哪来、为什么这么排，服务端写好，各端照着显示。 */
+internal data class ListAbout(val summary: String, val points: List<String>) {
+    companion object {
+        fun from(root: JSONObject?): ListAbout? {
+            val o = root?.optJSONObject("about") ?: return null
+            val summary = o.optString("summary").takeIf { it.isNotBlank() } ?: return null
+            val arr = o.optJSONArray("points")
+            return ListAbout(summary, buildList { if (arr != null) for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add) })
+        }
+    }
+}
 /** 全部歌曲的一页，与网页同一份服务端分页。 */
 internal data class TrackCatalog(val items: List<NasTrack>, val page: Int, val pages: Int, val total: Int)
 internal data class SearchResults(val tracks: List<NasTrack>, val unavailable: List<String> = emptyList())
@@ -137,7 +149,7 @@ internal data class ChartEntry(val rank: Int, val title: String, val artist: Str
     val playable: NasTrack? get() = track ?: if (state == "online" && key.isNotBlank())
         NasTrack(0, title, artist, album, "", duration, cover = cover, online = key, source = source, origin = origin, byName = byName) else null
 }
-internal data class ChartPage(val entries: List<ChartEntry>, val total: Int, val library: Int, val online: Int, val synced: Long)
+internal data class ChartPage(val entries: List<ChartEntry>, val total: Int, val library: Int, val online: Int, val synced: Long, val about: ListAbout? = null)
 /** 一首在线歌的预载情况；source、origin 是实际用的那一份，别家或服务器代放时才有。 */
 internal data class TvPrep(val state: String, val why: String, val source: String, val origin: String)
 internal data class TvVersion(val track: NasTrack, val tech: TvTech, val error: String)
@@ -400,7 +412,7 @@ internal class NasConnection(val link: TvLink) {
                 e.optJSONObject("track")?.let { JSONArray().put(it) }.tracks().firstOrNull(),
                 e.optString("cover"), e.optString("key"), e.optString("source"), e.optBoolean("by_name"), e.optString("origin"))
         }
-        return ChartPage(entries, s.optInt("total", entries.size), s.optInt("library"), s.optInt("online"), r.optLong("synced_ms"))
+        return ChartPage(entries, s.optInt("total", entries.size), s.optInt("library"), s.optInt("online"), r.optLong("synced_ms"), ListAbout.from(r))
     }
     /** 把榜单现在的样子存成歌单，回名字和存了几首。 */
     fun saveChart(platform: String, key: String): Pair<String, Int> {
@@ -474,7 +486,7 @@ internal class NasConnection(val link: TvLink) {
         val ordered = rules?.optBoolean("ordered") == true
         return ListeningQueue(tracks, data.optString("playlist_id").takeIf { rules?.optBoolean("remember") == true }.orEmpty(),
             data.optString("name"), ordered, selected, resume?.optLong("position_ms") ?: 0,
-            shuffled = item.source == "library_random" && !ordered)
+            shuffled = item.source == "library_random" && !ordered, about = ListAbout.from(data))
     }
     /** Songs to go on with after one put on alone, as the browser does. */
     fun drift() = get("queue", "source" to "random").optJSONArray("tracks").tracks()

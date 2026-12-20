@@ -13,6 +13,7 @@ public sealed partial class PlaylistDetailPage : Page
     private readonly AppServices _services = AppServices.Instance;
     private PlaylistItem? _playlist;
     private bool _ordered;
+    private ListAboutModel? _about;
     private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
 
     public PlaylistDetailPage()
@@ -40,6 +41,7 @@ public sealed partial class PlaylistDetailPage : Page
                     var detail = await repository.GetPlaylistDetailAsync(playlistId);
                     _tracks = detail.Tracks;
                     _ordered = detail.Ordered;
+                    _about = detail.About;
                     if (_playlist is not null && detail.Index >= 0)
                         _playlist = _playlist with { LastPlayedTrackId = _tracks[detail.Index].Id,
                             LastPlayedPosition = detail.Position, LastPlayedIndex = detail.Index };
@@ -61,6 +63,7 @@ public sealed partial class PlaylistDetailPage : Page
             PlaylistMetaTag.Text = $"精选歌单 · {_tracks.Count} 首{mgrSuffix}";
             PlaylistTitleText.Text = _playlist.Name;
             PlaylistDescText.Text = _playlist.Description;
+            AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
             PlaylistCoverImage.Source = BrandAssets.PlaylistCover(_playlist.CoverUri);
             // 和网页、安卓一致：有管理权，且是本地歌单或曲库那边允许删的，才给删除
             DeletePlaylistBtn.Visibility = _services.ActiveRepository is CoreMusicRepository && !_playlist.IsReadOnly && _playlist.CanManage

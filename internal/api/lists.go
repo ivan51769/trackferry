@@ -129,7 +129,11 @@ func (s *Server) libraryFavorites(w http.ResponseWriter, r *http.Request) {
 	n := len(es)
 	from = max(0, min(from, n))
 	page := es[from:min(n, from+limit)]
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": tracksOf(page), "entries": page, "total": n, "sources": s.Lists.PlaylistSources(ctx), "unavailable": unavailable})
+	out := map[string]any{"tracks": tracksOf(page), "entries": page, "total": n, "sources": s.Lists.PlaylistSources(ctx), "unavailable": unavailable}
+	if from == 0 {
+		out["about"] = s.listAbout(ctx, lists.List{ID: "favorites", Local: s.Lists.Home() == lists.HomeLocal}, es, nil)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) libraryPlaylists(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +207,7 @@ func (s *Server) libraryPlaylist(w http.ResponseWriter, r *http.Request) {
 		"resume":          s.Lists.ResumePlaylist(ctx, l.ID, es),
 		"can_manage":      dl.CanManage,
 		"managers":        dl.Managers,
+		"about":           s.listAbout(ctx, l, es, dl.Managers),
 	})
 }
 

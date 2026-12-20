@@ -435,6 +435,24 @@ public sealed record OnlineShelfResult(IReadOnlyList<OnlineShelfItem> Items, int
     public static readonly OnlineShelfResult Empty = new(Array.Empty<OnlineShelfItem>(), 0, false, 1);
 }
 
+/// <summary>列表的来历：怎么来的、歌从哪来、为什么这么排。文字由服务端统一写好，各端照着显示。</summary>
+public sealed record ListAboutModel(string Summary, IReadOnlyList<string> Points)
+{
+    /// <summary>从带 about 字段的 JSON 读；没有就是 null。</summary>
+    public static ListAboutModel? From(System.Text.Json.JsonElement root)
+    {
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object || !root.TryGetProperty("about", out var a) || a.ValueKind != System.Text.Json.JsonValueKind.Object)
+            return null;
+        var summary = a.TryGetProperty("summary", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.String ? s.GetString() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(summary)) return null;
+        var points = new List<string>();
+        if (a.TryGetProperty("points", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Array)
+            foreach (var x in p.EnumerateArray())
+                if (x.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(x.GetString())) points.Add(x.GetString()!);
+        return new ListAboutModel(summary, points);
+    }
+}
+
 /// <summary>只读列表（在线专辑、歌手、榜单）里的一首：State 为 library / online / missing，Why 是刚试过放不了的原因。</summary>
 public sealed record FixedListEntry(string Ref, TrackItem Track, string State, string? Why);
 
@@ -450,7 +468,8 @@ public sealed record FixedListDetail(
     int Online,
     int ByName,
     int Missing,
-    IReadOnlyList<FixedListEntry> Entries);
+    IReadOnlyList<FixedListEntry> Entries,
+    ListAboutModel? About = null);
 
 /// <summary>
 /// 服务端 GET /api/tech 读到的真实音质（与网页 Quality.tsx、安卓 SongTech 同一份）。

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type Coming, type Device, type PlayMode, type Prep, type Queue as Q, type TVCommand, type TVOutput, type TVTrack } from '../api';
+import { api, ApiError, type Coming, type Device, type ListAbout as About, type PlayMode, type Prep, type Queue as Q, type TVCommand, type TVOutput, type TVTrack } from '../api';
 import { deviceTitle, length } from '../copy';
 import { here, hereName, hereSong, useHere } from '../here';
 import { onDeck, songOf, useLive } from '../live';
 import { QUEUE_PAGE, upcoming } from '../listRules';
 import { Cover } from './Cover';
+import { ListAbout } from './ListAbout';
 import { icons, playModes } from './Deck';
 import { Sheet } from './Sheet';
 import { SourceIcon } from './SourceIcon';
@@ -65,8 +66,8 @@ function Songs({ rows, busy, onPlay, onRemove, order }: { rows: Row[]; busy: str
 }
 
 /** What is on, what comes, and the way out of either. */
-function Frame({ where, list, mode, now, onRemoveNow, wishes, songs, total, busy, error, loading, lost, playing, onPlay, onRemove, onMore, onStop, onClose, tools, order }: {
-  where: string; list: string; mode: PlayMode | ''; now: Row | null; onRemoveNow?: () => void; wishes: Row[]; songs: Row[]; total: number; busy: string; error: string | null; loading: boolean; lost?: boolean; playing: boolean;
+function Frame({ where, list, about, mode, now, onRemoveNow, wishes, songs, total, busy, error, loading, lost, playing, onPlay, onRemove, onMore, onStop, onClose, tools, order }: {
+  where: string; list: string; about?: About; mode: PlayMode | ''; now: Row | null; onRemoveNow?: () => void; wishes: Row[]; songs: Row[]; total: number; busy: string; error: string | null; loading: boolean; lost?: boolean; playing: boolean;
   onPlay: (r: Row) => void; onRemove: (r: Row) => void; onMore?: () => void; onStop: () => void; onClose: () => void;
   tools?: ReactNode; order?: (row: Row) => ReactNode;
 }) {
@@ -78,6 +79,7 @@ function Frame({ where, list, mode, now, onRemoveNow, wishes, songs, total, busy
     <Sheet title="播放列表" onClose={onClose}>
       <div className="q">
         <p className="q-of"><span>{[where, list].filter(Boolean).join('　')}</span><span className="num">{[mode && playModes[mode].name, total ? `${total} 首` : ''].filter(Boolean).join('　')}</span></p>
+        <ListAbout about={about} />
         {tools}
         {error && <p className="field-error" role="alert">{error}</p>}
         {now && <ol className="q-now"><li className={busy === 'now' ? 'q-busy' : ''}><span className="q-song"><Cover cover={now.cover} title={now.title} artist={now.artist} />{playing && <em className="eq" aria-hidden="true"><u /><u /><u /></em>}<span><b>{now.title}</b><Line r={now} text={now.artist} /></span></span>
@@ -92,6 +94,12 @@ function Frame({ where, list, mode, now, onRemoveNow, wishes, songs, total, busy
       </div>
     </Sheet>
   );
+}
+
+/** 本机的播放列表是在这里点的：说出自哪、按什么顺序放。 */
+function hereAbout(list: string, mode: PlayMode): About {
+  const how = { order: '顺序播放：放完最后一首就停', shuffle: '随机播放', loop: '顺序循环：放完从头再来', one: '单曲循环' }[mode];
+  return { summary: `在${hereName}点的`, points: [list && `出自${list}`, how && `现在是${how}，点播放方式按钮能换`, '只在这台设备上放，不影响音箱和别的设备'].filter(Boolean) as string[] };
 }
 
 const keyOf = (s: Coming) => (s.wish ? `w${s.wish}` : `${s.at}/${s.id}`);
@@ -140,7 +148,7 @@ export function SpeakerQueue({ device, onStop, onClose }: { device: Device; onSt
   };
   const find = (r: Row) => [...q!.wishes, ...q!.songs].find((s) => keyOf(s) === r.key)!;
   const rows = (l?: Coming[]): Row[] => (l ?? []).map((s) => ({ ...s, key: keyOf(s) }));
-  return <Frame where={deviceTitle(device)} list={q?.aside ? '' : q?.list ?? ''} mode={q?.mode ?? ''} total={q?.total ?? 0} busy={busy} error={error ?? lost} loading={!q && !lost} lost={!!lost && !q} playing={flow?.player?.phase === 'playing'}
+  return <Frame where={deviceTitle(device)} list={q?.aside ? '' : q?.list ?? ''} about={q?.about} mode={q?.mode ?? ''} total={q?.total ?? 0} busy={busy} error={error ?? lost} loading={!q && !lost} lost={!!lost && !q} playing={flow?.player?.phase === 'playing'}
     now={song ? { key: 'now', title: song.title ?? '', artist: song.artist ?? '', cover: song.cover } : null} wishes={rows(q?.wishes)} songs={rows(q?.songs)}
     onRemoveNow={() => act('now', () => api.queueRemove(id, null))} onPlay={(r) => { const s = find(r); act(r.key, () => api.queuePlay(id, s)); }}
     onRemove={(r) => { const s = find(r); act(r.key, () => api.queueRemove(id, s), (x) => ({ ...x, wishes: x.wishes.filter((y) => y !== s), songs: x.songs.filter((y) => y !== s) })); }}
@@ -157,7 +165,7 @@ export function HereQueue({ onClose }: { onClose: () => void }) {
   const on = hereSong(h);
   const pending = h.songs.slice(h.i + 1);
   const rest = editing ? pending : upcoming(h.songs.length, h.i, h.mode).map((i) => h.songs[i]);
-  return <Frame where={hereName} list={h.list} mode={h.mode} total={h.songs.length} busy="" error={null} loading={false} playing={h.on} now={on} wishes={[]} songs={rest.slice(0, n)}
+  return <Frame where={hereName} list={h.list} about={hereAbout(h.list, h.mode)} mode={h.mode} total={h.songs.length} busy="" error={null} loading={false} playing={h.on} now={on} wishes={[]} songs={rest.slice(0, n)}
     tools={<div className="q-tools">{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{h.songs.length > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}</div>}
     order={editing ? (row) => {
       const at = pending.findIndex((item) => item.key === row.key);

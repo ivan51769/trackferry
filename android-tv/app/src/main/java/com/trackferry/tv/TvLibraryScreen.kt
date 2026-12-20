@@ -56,6 +56,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -896,6 +897,8 @@ private fun TrackBrowser(
     gutter: Dp, start: (List<NasTrack>, Int, Long) -> Unit,
 ) {
     val tracks = state.tracks
+    val about = state.listening?.about
+    var aboutOpen by remember(selected) { mutableStateOf(false) }
     var currentTrackId by remember(player) { mutableStateOf(player.currentMediaItem?.identity?.toLongOrNull()) }
     var playing by remember(player) { mutableStateOf(player.isPlaying) }
     DisposableEffect(player) {
@@ -935,6 +938,7 @@ private fun TrackBrowser(
                 FitText(selected.title, color = Ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
                 FitText(listOf(selected.artist, tracks?.let { "${it.size} 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) "长按更多操作" else "")
                     .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 16.sp)
+                about?.let { Text(it.summary, color = Muted, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             TvButton(when {
                 state.discover != null -> "返回"
@@ -945,7 +949,9 @@ private fun TrackBrowser(
             val saved = state.listening?.takeIf { it.resumeIndex >= 0 }
             if (saved != null) TvButton("从第 ${saved.resumeIndex + 1} 首继续", primary = true) { start(tracks.orEmpty(), saved.resumeIndex, saved.resumePosition) }
             TvButton(if (saved == null) "全部播放" else "从头播放", enabled = !tracks.isNullOrEmpty(), primary = saved == null) { start(tracks.orEmpty(), 0, 0) }
+            if (!about?.points.isNullOrEmpty()) TvButton(if (aboutOpen) "收起" else "怎么来的") { aboutOpen = !aboutOpen }
         }
+        if (aboutOpen) about?.let { TvListAboutPoints(it) }
         if (busy) Text("正在读取…", color = Muted, fontSize = 17.sp)
         if (tracks?.isEmpty() == true && !busy) Text("没有可播放的歌曲", color = Muted, fontSize = 17.sp)
         LazyColumn(state = list, modifier = Modifier.focusRestorer(), contentPadding = PaddingValues(vertical = 9.dp, horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -979,5 +985,14 @@ internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier 
             if (track.duration > 0) Text(clock(track.duration), color = Muted, fontSize = 13.sp)
             if (index == null) StageIcon(TvGlyph.Play, Modifier.size(15.dp), Teal)
         }
+    }
+}
+
+/** 列表来历的细节，一条一行，和网页、手机展开后的一样。 */
+@Composable
+internal fun TvListAboutPoints(about: ListAbout, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().background(Color.White.copy(alpha = .06f), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        about.points.forEach { Text("·  $it", color = Muted, fontSize = 15.sp) }
     }
 }

@@ -541,6 +541,9 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
     public Task<IReadOnlyList<TrackItem>> GetFollowTracksAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<TrackItem>>(Array.Empty<TrackItem>());
 
+    public Task<ListAboutModel?> GetListAboutAsync(string listId, CancellationToken ct = default)
+        => Task.FromResult<ListAboutModel?>(null);
+
     public Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<TrackItem>>(Array.Empty<TrackItem>());
 

@@ -32,6 +32,7 @@ public sealed partial class ChartsPage : Page
     private List<ChartEntryVm> _currentEntries = new();
     private string _platformKey = "netease";
     private string _boardKey = "hot";
+    private ListAboutModel? _about;
     private bool _onlyLibrary;
     private int _focusedIndex;
 
@@ -108,7 +109,9 @@ public sealed partial class ChartsPage : Page
         // 换榜后右侧从第一名看起（左侧焦点栏是固定的）
         ChartRowsScroller.ChangeView(null, 0, null, true);
         // 优先拉取服务端真实榜单曲目；仅沙盒演示模式下使用内置演示曲库
+        var aboutTask = _services.ApiClient.GetListAboutAsync($"chart:{plat.Key}:{_boardKey}");
         var remoteTracks = await _services.ApiClient.GetChartTracksAsync(plat.Key, _boardKey);
+        try { _about = await aboutTask; } catch (OperationCanceledException) { throw; } catch { _about = null; }
         IReadOnlyList<TrackItem> sourceTracks = remoteTracks.Count > 0
             ? remoteTracks
             : (_services.IsSandboxMode ? await _services.SandboxRepository.GetLibraryTracksAsync() : Array.Empty<TrackItem>());
@@ -244,6 +247,7 @@ public sealed partial class ChartsPage : Page
         var playable = _onlyLibrary ? inLib : (inLib + online);
         PlayAllChartLabel.Text = _onlyLibrary ? $"播放这 {inLib} 首" : $"播放全榜 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
+        AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
         if (!plat.PlaysDirect)
         {
             ChartNoteText.Text = "QQ 音乐的歌这里放不了：曲库没有的，按歌名到开着的平台上找。";

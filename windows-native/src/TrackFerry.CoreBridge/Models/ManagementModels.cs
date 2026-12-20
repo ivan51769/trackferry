@@ -588,7 +588,9 @@ public sealed record RemotePlaybackSnapshotModel(
     /// <summary>音箱整个列表多少首（/queue 的 total）；-1 表示就是 Queue 的长度。</summary>
     int Total = -1,
     /// <summary>音箱「接下来」里还没读回来的首数（/queue 的 left）。</summary>
-    int Left = 0);
+    int Left = 0,
+    /// <summary>这串歌怎么来的（/queue 的 about）：谁在哪放起来的、为什么这个顺序。</summary>
+    ListAboutModel? About = null);
 
 /// <summary>音箱队列里的一格（GET /api/devices/{id}/queue 的 wish / at / id）。</summary>
 public sealed record RemoteQueuePick(long Wish, int At, long Id);

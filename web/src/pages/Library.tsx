@@ -11,6 +11,7 @@ import { ListSourcePicker, NewList } from '../components/AddTo';
 import { Heart, listsChanged, useListsChanged } from '../components/Heart';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
+import { ListAbout } from '../components/ListAbout';
 import { Play, PlaybackTarget, usePlayOn } from '../components/Play';
 import { EntryMenu } from '../components/EntryMenu';
 import { TrackMenu } from '../components/TrackMenu';
@@ -274,7 +275,7 @@ function FavoritesPage({ devices, navigate }: { devices: Device[]; navigate: Nav
         if (!from || !old) return r;
         const refs = new Set((old.entries ?? []).map((e) => e.ref));
         const ids = new Set((old.tracks ?? []).map((t) => t.id));
-        return { ...r, tracks: [...(old.tracks ?? []), ...(r.tracks ?? []).filter((t) => !ids.has(t.id))], entries: r.entries ? [...(old.entries ?? []), ...r.entries.filter((e) => !refs.has(e.ref))] : undefined };
+        return { ...r, about: r.about ?? old.about, tracks: [...(old.tracks ?? []), ...(r.tracks ?? []).filter((t) => !ids.has(t.id))], entries: r.entries ? [...(old.entries ?? []), ...r.entries.filter((e) => !refs.has(e.ref))] : undefined };
       });
       setError(null);
     } catch (e) { if (token === request.current) setError((e as ApiError).message); } finally { if (token === request.current) setBusy(false); }
@@ -289,7 +290,7 @@ function FavoritesPage({ devices, navigate }: { devices: Device[]; navigate: Nav
       <Back navigate={navigate} />
       <header className="fixed-head list-overview">
         <EditableListCover id="favorites" title="我的收藏" />
-        <div><div className="list-head"><h1>收藏的</h1>{fav && <span className="num">{total.toLocaleString('zh-CN')} 首</span>}{total > 0 && <Play what={{ collection }} title="收藏" devices={devices} label="播放收藏" />}</div></div>
+        <div><div className="list-head"><h1>收藏的</h1>{fav && <span className="num">{total.toLocaleString('zh-CN')} 首</span>}{total > 0 && <Play what={{ collection }} title="收藏" devices={devices} label="播放收藏" />}</div><ListAbout about={fav?.about} /></div>
       </header>
       {sources.length > 1 && <ListSourcePicker label="收藏来源" sources={[{ id: '', name: '全部收藏' }, ...sources]} value={source} onChange={(value) => { if (source !== value) { setFav(null); setError(null); setSource(value); } }} />}
       {error && <Notice tone="error" title={error} />}
@@ -418,9 +419,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
           <div>
             <p className="fixed-kind">{list.local ? 'TrackFerry 本地歌单' : list.from || '曲库歌单'}</p>
             <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <Play what={from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放歌单'} />}</div>
-            {list.managers && list.managers.length > 0 && (
-              <p className="list-managers-badge muted">由 {list.managers.map((m) => m.name).join('、')} 管理</p>
-            )}
+            <ListAbout about={list.about} />
             {list.resume && <div className="fixed-acts"><small className="muted">上次听到第 {list.resume.index + 1} 首 · {list.resume.title} · {length(list.resume.position_ms)}</small><Play what={{ ...from, ref: list.entries.find((e) => e.state !== 'missing')?.ref }} title={`从头播放${list.name}`} devices={devices} label="从头播放" /></div>}
             <div className="fixed-acts">
               {list.local && canManage && (
@@ -883,6 +882,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
             {byTitle ? '按标题' : '专辑顺序'}
           </button>}
         </p>
+        <ListAbout about={data?.about} />
         {resume && tracks && <div className="fixed-acts"><small className="muted">上次听到第 {resume.index + 1} 首 · {resume.title} · {length(resume.position_ms)}</small><Play what={{ ...from, start: tracks[0]?.id }} title={`从头播放${album.name}`} devices={devices} label="从头播放" /></div>}
         {error && <Notice tone="error" title={error} />}
         {data && <RandomRule id={`libalbum:${id}`} excluded={!!data.random_excluded} listening={listening} onChanged={load} album />}
@@ -1293,6 +1293,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
             <h1>{l.name}</h1>
             <SumLine s={s} />
             <Meter s={s} />
+            <ListAbout about={d?.about} />
             <p className="fixed-when">{shelf ? `曲目来自${sourceDisplayName(l.source, undefined, id.split(':').slice(2).join(':')) || '在线平台'}；曲库有的放曲库的，放不了的换一家在线音源` : chart ? `${ago(l.synced_ms)}读的，半小时更新一次` : `${l.synced_ms ? `${ago(l.synced_ms)}同步` : '还没同步'}，每天自动刷新`}</p>
             <div className="fixed-acts">
               {s.library + s.online > 0 && <Play what={{ collection: from }} title={l.name} devices={devices} label={only ? `播放这 ${s.library} 首` : `${chart ? '播放全榜' : '播放全部'} ${s.library + s.online} 首`} ordered={chart ? '按名次' : shelf === 'artist' ? '按热度' : '按顺序'} />}

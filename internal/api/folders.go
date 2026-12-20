@@ -169,6 +169,7 @@ func (s *Server) writeFolderDetail(w http.ResponseWriter, r *http.Request, mapTr
 		"random_excluded":                selfExcluded,
 		"inherited_random_excluded_from": inheritedFrom,
 		"resume":                         resume,
+		"about":                          s.listAbout(ctx, lists.List{ID: listID}, nil, nil),
 	})
 }
 

@@ -325,6 +325,7 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	var name string
 	var songs []listSong
+	var from *listSource
 	if q.Get("source") == "random" { // what comes after a song that was put on alone, as in the browser
 		name = "接着随机放"
 		for _, id := range s.following(listrules.Follow) {
@@ -334,7 +335,7 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var ok bool
-		if name, songs, ok = s.collectSongs(w, r, q.Get("source"), q.Get("id"), q.Get("name"), picks, q.Get("only"), q.Get("order")); !ok {
+		if name, songs, from, ok = s.collectList(w, r, q.Get("source"), q.Get("id"), q.Get("name"), picks, q.Get("only"), q.Get("order")); !ok {
 			return
 		}
 	}
@@ -352,7 +353,15 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	key, rules := s.playlistScope(r, q.Get("source"), q.Get("id"), q.Get("only"))
 	resume := s.resumeOf(r.Context(), key, rules, songs)
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "tracks": out, "playlist_id": key, "listening": rules, "resume": resume})
+	body := map[string]any{"name": name, "tracks": out, "playlist_id": key, "listening": rules, "resume": resume}
+	if from != nil {
+		var managers []store.ListManager
+		if s.Store != nil && !from.list.ReadOnly && from.list.ID != "favorites" {
+			managers, _ = s.listManagers(r.Context(), from.list.ID)
+		}
+		body["about"] = s.listAbout(r.Context(), from.list, from.entries, managers)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) tvLyrics(w http.ResponseWriter, r *http.Request) {

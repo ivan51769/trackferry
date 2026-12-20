@@ -45,6 +45,18 @@ components:
       description: 安卓用 universal，Windows 用 x64。
       schema: { type: string, enum: [universal, x64] }
   schemas:
+    ListAbout:
+      type: object
+      required: [summary]
+      properties:
+        summary:
+          type: string
+          description: 一句话，放在列表标题下。
+        points:
+          type: array
+          items:
+            type: string
+          description: 点「怎么来的」展开后的细节，一条一行。
     AnnounceSpeaker:
       type: object
       required: [id, name, hardware, playing, stereo]
@@ -1545,6 +1557,30 @@ paths:
         '200':
           description: 歌单列表
 
+  /api/client/v1/lists/{id}/about:
+    get:
+      summary: 列表的来历说明
+      description: 歌单、收藏、专辑、文件夹、网易云同步歌单、榜单的来历：怎么来的、歌从哪来、为什么这么排。文字由服务端写好，各端照着显示。
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 来历说明。summary 放在标题下，points 是展开后的细节。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [about]
+                properties:
+                  about:
+                    $ref: '#/components/schemas/ListAbout'
   /api/client/v1/playlists/{id}:
     get:
       summary: 获取歌单详情与共享进度

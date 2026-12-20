@@ -163,7 +163,7 @@ internal fun TvChartsScreen(nas: NasConnection, state: TvChartsState, gutter: Dp
                     Column(Modifier.weight(1f)) {
                         FitText("这 ${page.total} 首里，你的曲库有 ${page.library} 首" + page.entries.count { it.state == "online" && it.byName }.let { named -> listOfNotNull((page.online - named).takeIf { it > 0 }?.let { "平台有 $it 首" }, named.takeIf { it > 0 }?.let { "按歌名找 $it 首" }).joinToString("、").let { if (it.isEmpty()) "" else "，$it" } },
                             color = Ink, fontSize = if (short) 15.sp else 18.sp)
-                        FitText(listOfNotNull(said.ifBlank { null },
+                        FitText(listOfNotNull(said.ifBlank { null } ?: page.about?.summary,
                             if (p?.plays == false) "QQ 音乐的歌按歌名找" else null,
                             ago(page.synced), "长按更多操作").joinToString("  ·  "),
                             color = Muted, fontSize = 12.sp)

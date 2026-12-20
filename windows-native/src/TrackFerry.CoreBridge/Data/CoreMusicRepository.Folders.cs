@@ -227,7 +227,8 @@ public sealed partial class CoreMusicRepository
             RandomExcluded: GetBool(root, "random_excluded"),
             InheritedFrom: inherited,
             Resume: resume,
-            PlaybackId: GetStr(root, "playback_id") ?? listId);
+            PlaybackId: GetStr(root, "playback_id") ?? listId,
+            About: ListAboutModel.From(root));
     }
 
     private string ResolveCoverUri(string raw)

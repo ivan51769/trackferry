@@ -252,6 +252,11 @@ func (s *Server) libraryAlbum(w http.ResponseWriter, r *http.Request) {
 	if byTitle {
 		library.ByTitle(ts)
 	}
+	es := make([]lists.Entry, len(ts))
+	for i := range ts {
+		es[i] = lists.Entry{State: lists.StateLibrary, Track: &ts[i]}
+	}
+	out["about"] = s.listAbout(r.Context(), lists.List{ID: lists.AlbumKey(a.ID)}, es, nil)
 	writeJSON(w, http.StatusOK, out)
 }
 

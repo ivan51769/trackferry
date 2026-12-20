@@ -49,7 +49,8 @@ public sealed record FolderDetailPayload(
     bool RandomExcluded,
     FolderBreadcrumbItem? InheritedFrom,
     FolderResumeInfo? Resume,
-    string PlaybackId = "")
+    string PlaybackId = "",
+    ListAboutModel? About = null)
 {
     public int IndexFor(FolderResumeInfo? saved)
     {

@@ -60,6 +60,7 @@ import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
+import com.trackferry.nativeapp.network.ListAbout
 import com.trackferry.nativeapp.network.LiveSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -366,6 +367,10 @@ internal fun QueueSheetContent(
                 color = palette.ink3,
                 fontSize = DesignTokens.TypeSize.caption,
             )
+        }
+        if (playback.outputTargetId == "local" && playback.queue.isNotEmpty()) {
+            Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+            ListAboutBlock(remember(outputName, playlistName, playback.playMode) { hereAbout(outputName, playlistName, playback.playMode.wire) })
         }
 
         // 工具栏（1:1 复刻 app.css:1115-1119 .q-tools：7dp 微圆角浅底无边框按钮，不用垃圾药丸胶囊）
@@ -1596,6 +1601,7 @@ private fun SpeakerQueueSheetContent(
     var errorMsg by remember(deviceId) { mutableStateOf<String?>(null) }
     var listName by remember(deviceId) { mutableStateOf(playback.remoteQueueListName) }
     var modeLabel by remember(deviceId) { mutableStateOf(playback.playMode.label) }
+    var about by remember(deviceId) { mutableStateOf<ListAbout?>(null) }
     var total by remember(deviceId) { mutableIntStateOf(playback.remoteQueueCount) }
     var left by remember(deviceId) { mutableIntStateOf(0) }
     var busyKey by remember(deviceId) { mutableStateOf("") }
@@ -1640,6 +1646,7 @@ private fun SpeakerQueueSheetContent(
                 errorMsg = null
                 val aside = root.optBoolean("aside", false)
                 listName = if (aside) "" else root.optString("list")
+                if (!append) about = ListAbout.from(root)
                 total = root.optInt("total", 0)
                 left = root.optInt("left", 0)
                 modeLabel = when (root.optString("mode")) {
@@ -1703,6 +1710,10 @@ private fun SpeakerQueueSheetContent(
                 color = palette.ink3,
                 fontSize = DesignTokens.TypeSize.caption,
             )
+        }
+        about?.let {
+            Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+            ListAboutBlock(it)
         }
         if (!errorMsg.isNullOrBlank()) {
             Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
@@ -4732,4 +4743,20 @@ internal fun AddToPlaylistSheetContent(
             }
         }
     }
+}
+
+/** 本机的播放列表是在这里点的：说出自哪、按什么顺序放，和网页同样的话。 */
+private fun hereAbout(where: String, list: String, mode: String): ListAbout {
+    val how = when (mode) {
+        "order" -> "顺序播放：放完最后一首就停"
+        "shuffle" -> "随机播放"
+        "loop" -> "顺序循环：放完从头再来"
+        "one" -> "单曲循环"
+        else -> ""
+    }
+    return ListAbout("在${where}点的", listOfNotNull(
+        list.takeIf { it.isNotBlank() }?.let { "出自$it" },
+        how.takeIf { it.isNotBlank() }?.let { "现在是$it，点播放方式按钮能换" },
+        "只在这台设备上放，不影响音箱和别的设备",
+    ))
 }
