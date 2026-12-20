@@ -32,7 +32,7 @@ func (s *Server) clientSearch(w http.ResponseWriter, r *http.Request) {
 		matches := s.Library.Find(q, 200)
 		tracks := make([]clientTrack, 0, len(matches))
 		for _, m := range matches {
-			tracks = append(tracks, clientTrackFrom(m.TrackRow))
+			tracks = append(tracks, s.clientTrackFrom(m.TrackRow))
 		}
 		artists, albums := s.Library.FindNamed(q, 60)
 		resp["tracks"] = tracks

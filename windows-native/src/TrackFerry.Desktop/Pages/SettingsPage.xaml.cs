@@ -2085,6 +2085,30 @@ public sealed partial class SettingsPage : Page
         NotifyFeedback("已刷新音箱与服务端状态");
     }
 
+    private static string? RelayAddressLabel(string raw)
+    {
+        var s = raw.Trim();
+        if (string.IsNullOrEmpty(s)) return null;
+        var withProto = s.Contains("://", StringComparison.Ordinal) ? s : $"http://{s}";
+        if (!Uri.TryCreate(withProto, UriKind.Absolute, out var uri)) return null;
+        var host = uri.Host.TrimEnd('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(host)) return null;
+        ReadOnlySpan<(string Suffix, string Label)> rules =
+        [
+            ("5ddd.com", "飞牛中继"),
+            ("fnos.net", "飞牛中继"),
+            ("fnnas.com", "飞牛中继"),
+            ("quickconnect.to", "NAS 中继"),
+            ("quickconnect.cn", "NAS 中继"),
+            ("ug.link", "NAS 中继"),
+        ];
+        foreach (var (suffix, label) in rules)
+        {
+            if (host == suffix || host.EndsWith("." + suffix, StringComparison.Ordinal)) return label;
+        }
+        return null;
+    }
+
     private async void OnSavePublicUrlClick(object sender, RoutedEventArgs e)
     {
         var url = PublicBaseUrlBox.Text.Trim();
@@ -2094,6 +2118,14 @@ public sealed partial class SettingsPage : Page
             PublicUrlCheckText.Visibility = Visibility.Visible;
             PublicUrlCheckText.Text = "拦截：127.0.0.1 和 localhost 指的是音箱自己，音箱无法连到 NAS，请填局域网 IP（如 http://192.168.x.x:18561）。";
             NotifyFeedback("不能填写 127.0.0.1 或 localhost");
+            return;
+        }
+        var relayKind = RelayAddressLabel(url);
+        if (relayKind is not null)
+        {
+            PublicUrlCheckText.Visibility = Visibility.Visible;
+            PublicUrlCheckText.Text = $"拦截：{relayKind}地址会变动，音箱无法直接取歌，请填 NAS 的局域网地址或固定反向代理网址。";
+            NotifyFeedback($"不能填写{relayKind}地址");
             return;
         }
         var chk = await _services.ApiClient.CheckPublicUrlAsync(url);
@@ -2222,6 +2254,8 @@ public sealed partial class SettingsPage : Page
         {
             if (!net.AwayVerified)
                 lines.Add(net.AwayInUse.Length > 0 ? $"还没验证，各设备先继续用 {net.AwayInUse}" : "还没验证");
+            if (net.Ipv6Hint.Length > 0)
+                lines.Add(net.Ipv6Hint);
             foreach (var (name, state) in net.Devices)
                 lines.Add($"{name}　{state switch { "ready" => "已就绪", "need_update" => "需要更新", _ => "在家打开一次" }}");
         }

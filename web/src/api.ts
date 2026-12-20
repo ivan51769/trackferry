@@ -2,6 +2,7 @@
 // CSRF header the server requires for cookie sessions.
 import { learnSources } from './route';
 import { experienceVersion, notifyExperience, remoteEnabled, type Mode as ExperienceMode, type Experience } from './experience.ts';
+import { resolveURLList, resolveURLParts, type URLParts } from './publicurl-rules.ts';
 
 /** 赞赏进度：仓库里 funding/progress.json 的内容，和它从哪里读到。 */
 export interface Funding { raised: number; backers?: number; updated?: string; note?: string; goals: { at: number; title: string; detail?: string; was?: number; why?: string }[];
@@ -22,7 +23,7 @@ export type CastKind = 'dlna' | 'chromecast';
 export interface CastDevice { id: string; name: string; kind: CastKind; model?: string; on: boolean; present: boolean; online: boolean }
 export interface CastListing { devices: CastDevice[]; scanning: boolean; last_ms?: number; error?: string }
 export interface TVSnapshot { playback: TVPlayback; items: TVTrack[] }
-export interface TVCommand extends QueueScope { action: 'load' | 'insert' | 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'seek' | 'jump' | 'mode' | 'remove' | 'volume'; items?: TVRef[]; index?: number; position_ms?: number; mode?: PlayMode; volume?: number; revision?: string; entry?: string; queue_mode?: 'next' | 'last'; source?: string; source_id?: string; name?: string; track_id?: number; ref?: string; only?: string; order?: string; track_ids?: number[] }
+export interface TVCommand extends QueueScope { action: 'load' | 'insert' | 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'seek' | 'jump' | 'mode' | 'remove' | 'volume'; items?: TVRef[]; index?: number; position_ms?: number; mode?: PlayMode; volume?: number; revision?: string; entry?: string; queue_mode?: 'next' | 'last'; source?: string; source_id?: string; name?: string; track_id?: number; ref?: string; from_start?: boolean; only?: string; order?: string; track_ids?: number[] }
 export interface TVResult { id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
 
 export interface AnnounceSpeaker { id: string; name: string; hardware: string; playing: boolean; stereo: boolean }
@@ -67,7 +68,7 @@ export interface OnlineOutcome { source: string; state: string; detail?: string 
 export interface Playlist { guid: string; name: string; /** 开着不止一个服务器时，歌单在哪一个上。 */ from?: string }
 export interface PlaylistSource { id: string; name: string; can_create?: boolean }
 export interface PlaylistListening { ordered: boolean; remember: boolean; by_title: boolean }
-export interface PlaylistResume { ref: string; track_id?: number; online?: string; title: string; position_ms: number; index: number }
+export interface PlaylistResume { recursive?: boolean; ref: string; track_id?: number; online?: string; title: string; position_ms: number; index: number }
 export interface PlaylistProgress { track_id?: number; online?: string; position_ms: number; finished?: boolean; session_ms: number; sampled_ms: number }
 export interface WriteTarget extends PlaylistSource { status: 'changed' | 'unchanged' | 'queued' | 'skipped' | 'failed'; message?: string }
 export interface FavoriteState { favorite: boolean; locations?: PlaylistSource[] | null; targets?: WriteTarget[] }
@@ -109,7 +110,12 @@ export interface Hook extends Omit<HookConfig, 'signing_secret' | 'clear_signing
 export interface HookResult { at_ms: number; hook: string; url: string; event: string; ok: boolean; status?: number; error?: string; tries: number; cancelled?: boolean; sample?: boolean }
 export type HookTemplateFields = Partial<Record<HookEvent, string[]>>;
 /** What can be sent to a speaker to play. */
-export type Collection = { source: 'library_random' } | { source: 'favorites'; id?: string } | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' } | { source: 'artist'; name: string };
+export type Collection =
+  | { source: 'library_random' }
+  | { source: 'favorites'; id?: string }
+  | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' }
+  | { source: 'folder'; id: string; from_start?: boolean; only?: 'direct' | 'recursive'; order?: 'source' | 'title' | 'added' }
+  | { source: 'artist'; name: string };
 export type Single = { source: 'track'; track_id: number } | { source: 'online'; id: string; title?: string; artist?: string };
 /** Online songs in the order shown, played from one of them: what a search typed as an artist or an album found. */
 export type SongList = { source: 'songs'; list: string; songs: { key?: string; track_id?: number; title: string; artist: string }[]; start: number };
@@ -480,7 +486,50 @@ export interface LibrarySources {
   /** 开着的来源，排在前面的优先：同一首歌几处都有时显示、先放它的那份。'files' 是音乐文件夹。 */
   order: (LibraryKind | 'files')[];
   servers: { kind: LibraryKind; name: string; linked: boolean; on: boolean }[];
-  feiniu: boolean; folder: boolean; linked: boolean; folder_allowed: boolean; folder_why?: 'packaged' | 'not_docker' | 'missing';
+  feiniu: boolean; folder: boolean; linked: boolean; folder_allowed: boolean; folder_why?: 'packaged' | 'unconfigured' | 'not_docker' | 'missing';
+}
+
+export interface FolderNode {
+  id: string;
+  parent_id?: string;
+  name: string;
+  source?: string;
+  source_name?: string;
+  rel_path?: string;
+  cover?: string;
+  preview_covers?: string[];
+  direct_tracks: number;
+  total_tracks: number;
+  child_count: number;
+  added_ms?: number;
+  random_excluded?: boolean;
+  inherited_excluded?: boolean;
+}
+
+export interface FolderBreadcrumb {
+  id: string;
+  name: string;
+}
+
+export interface FolderTreeResponse {
+  enabled: boolean;
+  available: boolean;
+  root_id?: string;
+  multi_source?: boolean;
+  nodes: FolderNode[];
+  missing_sources?: string[];
+}
+
+export interface FolderDetailResponse {
+  folder: FolderNode;
+  breadcrumbs: FolderBreadcrumb[];
+  children: FolderNode[];
+  tracks: Track[];
+  list_id: string;
+  listening: PlaylistListening;
+  random_excluded: boolean;
+  inherited_random_excluded_from?: FolderBreadcrumb | null;
+  resume?: PlaylistResume | null;
 }
 export type LibraryKind = 'feiniu' | 'navidrome' | 'jellyfin' | 'emby';
 /** 除飞牛音乐外能当曲库的服务器。 */
@@ -503,6 +552,7 @@ export interface NetworkDeviceStatus {
 
 export interface NetworkState {
   home_url: string;
+  home_url_parts?: URLParts;
   away_url: string;
   away_client_ok: boolean;
   away_stream_ok: boolean;
@@ -516,8 +566,12 @@ export interface NetworkState {
   away_in_use?: string;
   prefill_away?: string;
   suggest_home_url?: string;
+  suggest_home_url_parts?: URLParts;
   ip_changed_url?: string;
+  ip_changed_url_parts?: URLParts;
   devices?: NetworkDeviceStatus[];
+  /** 服务端只在 IPv4 上监听、在外地址又只能走 IPv6 时，说明怎么打开 IPv6 和风险 */
+  ipv6_hint?: string;
 }
 
 export interface NetworkCheckResult {
@@ -532,6 +586,8 @@ export interface NetworkCheckResult {
   message: string;
   detail?: string;
   ms: number;
+  /** 同 NetworkState.ipv6_hint */
+  ipv6_hint?: string;
 }
 
 export interface NetworkVerifyStart {
@@ -540,8 +596,17 @@ export interface NetworkVerifyStart {
   expires_at: string;
 }
 
-export interface PublicURL { url: string; ok: boolean; from: '' | 'page' | 'config'; config: string }
-export interface PublicURLCheck { url: string; ok: boolean; why?: 'unreachable' | 'other' | 'status'; status?: number; detail?: string; ms: number }
+export interface PublicURL {
+  url: string;
+  url_parts?: URLParts;
+  ok: boolean;
+  from: '' | 'page' | 'config';
+  config: string;
+  config_parts?: URLParts;
+  lan_urls?: string[];
+  lan_url_parts?: URLParts[];
+}
+export interface PublicURLCheck { url: string; url_parts?: URLParts; ok: boolean; why?: 'unreachable' | 'other' | 'status'; status?: number; detail?: string; ms: number }
 
 export interface RootReport {
   name: string;
@@ -958,6 +1023,29 @@ export function nativeAppFileURL(platform: NativeAppTarget) {
   return `/api/client/v1/update/app/file?${nativeUpdateQuery(platform)}`;
 }
 
+function hydratePublicURL(r: PublicURL): PublicURL {
+  const url = resolveURLParts(r.url, r.url_parts);
+  const config = resolveURLParts(r.config, r.config_parts);
+  const lan = resolveURLList(r.lan_urls, r.lan_url_parts);
+  return { ...r, url, ok: r.ok || !!url, config, ...(lan.length > 0 ? { lan_urls: lan } : {}) };
+}
+
+function hydratePublicURLCheck(r: PublicURLCheck): PublicURLCheck {
+  return { ...r, url: resolveURLParts(r.url, r.url_parts) };
+}
+
+function hydrateNetworkState(r: NetworkState): NetworkState {
+  const home = resolveURLParts(r.home_url, r.home_url_parts);
+  const suggest = resolveURLParts(r.suggest_home_url, r.suggest_home_url_parts);
+  const ipChanged = resolveURLParts(r.ip_changed_url, r.ip_changed_url_parts);
+  return {
+    ...r,
+    home_url: home,
+    ...(suggest ? { suggest_home_url: suggest } : {}),
+    ...(ipChanged ? { ip_changed_url: ipChanged } : {}),
+  };
+}
+
 export const api = {
   nativeAppPackage: (platform: NativeAppTarget, signal: AbortSignal) =>
     request<{ app: NativeAppPackage }>('GET', `/api/client/v1/update?${nativeUpdateQuery(platform)}`, undefined, signal, 'no-store'),
@@ -993,18 +1081,18 @@ export const api = {
   addExperienceMember: (body: { username: string; display_name: string; password: string; experience_policy: Experience['policy'] }) =>
     request<UserRecord>('POST', '/api/users', body, undefined, 'no-store', true),
   setup: (setup_code: string, password: string) => request('POST', '/api/setup', { setup_code, password }),
-  publicURL: (fresh = false) => request<PublicURL>('GET', '/api/public-url', undefined, undefined, fresh ? 'no-store' : undefined),
-  setPublicURL: (url: string) => request<PublicURL>('PUT', '/api/public-url', { url }),
-  clearPublicURL: () => request<PublicURL>('PUT', '/api/public-url', { empty: true }),
-  checkPublicURL: (url: string) => request<PublicURLCheck>('POST', '/api/public-url/check', { url }),
-  network: () => request<NetworkState>('GET', '/api/network'),
+  publicURL: (fresh = false) => request<PublicURL>('GET', '/api/public-url', undefined, undefined, fresh ? 'no-store' : undefined).then(hydratePublicURL),
+  setPublicURL: (url: string) => request<PublicURL>('PUT', '/api/public-url', { url }).then(hydratePublicURL),
+  clearPublicURL: () => request<PublicURL>('PUT', '/api/public-url', { empty: true }).then(hydratePublicURL),
+  checkPublicURL: (url: string) => request<PublicURLCheck>('POST', '/api/public-url/check', { url }).then(hydratePublicURLCheck),
+  network: () => request<NetworkState>('GET', '/api/network', undefined, undefined, 'no-store').then(hydrateNetworkState),
   checkNetwork: (url: string) => request<NetworkCheckResult>('POST', '/api/network/check', { url }),
   startNetworkVerify: (url: string) => request<NetworkVerifyStart>('POST', '/api/network/verify/start', { url }),
   networkVerifyStatus: (id: string) => request<{ verified: boolean; stream_ok: boolean; expired: boolean }>('GET', `/api/network/verify-status/${encodeURIComponent(id)}`),
-  saveHomeURL: (url: string, empty = false) => request<NetworkState>('PUT', '/api/network/home', empty ? { empty: true } : { url }),
+  saveHomeURL: (url: string, empty = false) => request<NetworkState>('PUT', '/api/network/home', empty ? { empty: true } : { url }).then(hydrateNetworkState),
   saveAwayURL: (payload: { url: string; client_ok?: boolean; stream_ok?: boolean; verified?: boolean; verify_id?: string; allow_http?: boolean; force_unverified?: boolean }) =>
-    request<NetworkState>('PUT', '/api/network/away', payload),
-  deleteAwayURL: () => request<NetworkState>('DELETE', '/api/network/away'),
+    request<NetworkState>('PUT', '/api/network/away', payload).then(hydrateNetworkState),
+  deleteAwayURL: () => request<NetworkState>('DELETE', '/api/network/away').then(hydrateNetworkState),
   login: (password: string, remember: boolean, username?: string) => request('POST', '/api/login', { ...(username ? { username } : {}), password, remember }),
   logout: () => request('POST', '/api/logout'),
   changePassword: (current: string, next: string) => request('PUT', '/api/me/password', { current, new: next }),
@@ -1040,8 +1128,19 @@ export const api = {
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
   takeoverRuns: (limit = 10) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?limit=${limit}`),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
-  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean }>('GET', '/api/library'),
+  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),
+  setFoldersEnabled: (enabled: boolean) => request<{ folders_enabled: boolean; folders_available: boolean }>('PUT', '/api/library/folders/setting', { enabled }),
+  setFolderDir: (dir: string, move = false) => request<{ dir: string; folder_configured_dir: string; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }>('PUT', '/api/library/folder/dir', { dir, move }),
+  foldersTree: (signal?: AbortSignal) => request<FolderTreeResponse>('GET', '/api/library/folders/tree', undefined, signal),
+  foldersSummary: () => request<Pick<FolderTreeResponse, 'enabled' | 'available' | 'missing_sources'>>('GET', '/api/library/folders/tree?summary=1'),
+  folderDetail: (id: string, q?: { child_sort?: string; sort?: string }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (q?.child_sort) params.set('child_sort', q.child_sort);
+    if (q?.sort) params.set('sort', q.sort);
+    const qs = params.size ? `?${params}` : '';
+    return request<FolderDetailResponse>('GET', `/api/library/folders/${encodeURIComponent(id || 'root')}${qs}`, undefined, signal);
+  },
   setLibraryOrder: (order: (LibraryKind | 'files')[]) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { order }),
   setLibraryServer: (kind: LibraryKind, on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { server: { kind, on } }),
   libraryServers: () => request<{ libraries: MediaView[]; sources: LibrarySources }>('GET', '/api/library/servers'),

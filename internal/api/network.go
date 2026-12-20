@@ -272,6 +272,7 @@ type networkCheckResult struct {
 	Message      string `json:"message"`
 	Detail       string `json:"detail,omitempty"`
 	MS           int64  `json:"ms"`
+	IPv6Hint     string `json:"ipv6_hint,omitempty"` // only IPv6 reaches it, and the server listens on IPv4 only
 }
 
 func normaliseAwayInput(raw string) (explicitScheme bool, clean string, err error) {
@@ -425,6 +426,9 @@ func (s *Server) networkCheck(w http.ResponseWriter, r *http.Request) {
 		if reachedHTTP || resHTTP.ClientOK || resHTTP.StreamOK || resHTTP.OtherService {
 			res = resHTTP
 		}
+	}
+	if !res.ClientOK || !res.StreamOK {
+		res.IPv6Hint = s.ipv6Hint(r.Context(), res.URL)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -851,32 +855,44 @@ func (s *Server) networkState(w http.ResponseWriter, r *http.Request) {
 		"using_away":     curRoute == "away" && cfg.AwayURL != "",
 		"prefill_away":   s.prefillAwayCandidate(r, cfg),
 	}
+	if p := splitURLParts(cfg.HomeURL); p != nil {
+		resp["home_url_parts"] = p
+	}
 	if cfg.Prev != nil && !cfg.AwayVerified {
 		resp["away_in_use"] = cfg.Prev.URL
 	}
 	if suggestHome != "" {
 		resp["suggest_home_url"] = suggestHome
+		if p := splitURLParts(suggestHome); p != nil {
+			resp["suggest_home_url_parts"] = p
+		}
 	}
 	if ipChangedURL != "" {
 		resp["ip_changed_url"] = ipChangedURL
+		if p := splitURLParts(ipChangedURL); p != nil {
+			resp["ip_changed_url_parts"] = p
+		}
 	}
 	if canEdit {
 		resp["devices"] = s.networkDeviceStatuses(ctx, cfg)
+		if hint := s.ipv6Hint(ctx, cfg.AwayURL); hint != "" {
+			resp["ipv6_hint"] = hint
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// prefillAwayCandidate 按 4.1 规则猜测可预填的在外地址：当前正用公网地址打开的填当前地址，原取歌地址是公网地址的填那个。
+// prefillAwayCandidate 按 4.1 规则猜测可预填的在外地址：当前正用公网地址打开的填当前地址，原取歌地址是公网地址的填那个；跳过临时中继域名。
 func (s *Server) prefillAwayCandidate(r *http.Request, cfg NetworkConfig) string {
 	if cfg.AwayURL != "" {
 		return cfg.AwayURL
 	}
-	if origin := requestOriginURL(r); origin != "" && !IsHomeAddress(origin) {
+	if origin := requestOriginURL(r); origin != "" && !IsHomeAddress(origin) && !IsRelayAddress(origin) {
 		if clean, err := normalisePublicURL(origin); err == nil {
 			return clean
 		}
 	}
-	if legacy := s.publicURL(r.Context()); legacy != "" && !IsHomeAddress(legacy) {
+	if legacy := s.publicURL(r.Context()); legacy != "" && !IsHomeAddress(legacy) && !IsRelayAddress(legacy) {
 		return legacy
 	}
 	return ""

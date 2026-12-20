@@ -44,8 +44,31 @@ func TestOpenMigratesAndPersistsAcrossReopen(t *testing.T) {
 		t.Fatalf("first boot = %+v, want %+v", got, first)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 28 {
+	if err != nil || v != 30 {
 		t.Fatalf("schema version = %d, %v", v, err)
+	}
+}
+
+func TestScopeResetCannotSkipConcurrentWrites(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "scope.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, v, err := s.TrackSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveTracks(ctx, 1, []TrackRow{{Path: "示例/新歌.mp3", Title: "新歌"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SwitchMusicRoot(ctx, map[string]string{}, true, v); !errors.Is(err, ErrSnapshotChanged) {
+		t.Fatal(err)
+	}
+	rows, after, err := s.TrackSnapshot(ctx)
+	if err != nil || len(rows) != 1 || after != v+1 {
+		t.Fatal(rows, after, err)
 	}
 }
 

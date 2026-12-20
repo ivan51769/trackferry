@@ -256,6 +256,20 @@ func New(base, musicDir string) *Server {
 	return &Server{base: strings.TrimRight(base, "/"), musicDir: musicDir, items: map[string]*item{}}
 }
 
+// MusicDir 返回当前本地音乐目录。
+func (s *Server) MusicDir() string {
+	s.baseMu.RLock()
+	defer s.baseMu.RUnlock()
+	return s.musicDir
+}
+
+// SetMusicDir 热更新本地音乐目录（飞牛商店版修改路径时生效）。
+func (s *Server) SetMusicDir(dir string) {
+	s.baseMu.Lock()
+	s.musicDir = strings.TrimSpace(dir)
+	s.baseMu.Unlock()
+}
+
 // SetBase changes the address speakers are told to fetch from. Links already handed out keep
 // working: they carry their own token, only the prefix changes for the next song.
 func (s *Server) SetBase(v string) {
@@ -581,7 +595,7 @@ func (s *Server) Openable(rel string) bool {
 		resp.Body.Close()
 		return true
 	}
-	f, err := os.Open(filepath.Join(s.musicDir, filepath.FromSlash(rel)))
+	f, err := os.Open(filepath.Join(s.MusicDir(), filepath.FromSlash(rel)))
 	if err != nil {
 		return false
 	}
@@ -599,7 +613,7 @@ func (s *Server) File(rel, label string) (*Handle, error) {
 }
 
 func (s *Server) file(rel, label string) (*item, string, error) {
-	root, err := filepath.Abs(s.musicDir)
+	root, err := filepath.Abs(s.MusicDir())
 	if err != nil {
 		return nil, "", err
 	}
@@ -635,7 +649,7 @@ var audioTypes = map[string]string{".mp3": "audio/mpeg", ".flac": "audio/flac", 
 // MP3 (the format every speaker decodes). It looks at a bounded number of entries so a
 // large library does not stall the request.
 func (s *Server) RandomFile() (string, error) {
-	root := s.musicDir
+	root := s.MusicDir()
 	var mp3, other []string
 	seen := 0
 	deadline := time.Now().Add(3 * time.Second)

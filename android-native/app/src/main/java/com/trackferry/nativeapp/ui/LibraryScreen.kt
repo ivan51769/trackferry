@@ -132,6 +132,7 @@ sealed interface LibraryRoute {
     data object PlaylistsCatalog : LibraryRoute
     data object AlbumsCatalog : LibraryRoute
     data object ArtistsCatalog : LibraryRoute
+    data class Folders(val folderId: String? = null) : LibraryRoute
     data object Missing : LibraryRoute
 }
 
@@ -225,6 +226,7 @@ fun LibraryScreen(
                 onOpenPlaylistsCatalog = { route = LibraryRoute.PlaylistsCatalog },
                 onOpenAlbumsCatalog = { route = LibraryRoute.AlbumsCatalog },
                 onOpenArtistsCatalog = { route = LibraryRoute.ArtistsCatalog },
+                onOpenFolders = { route = LibraryRoute.Folders() },
                 onOpenMissing = { route = LibraryRoute.Missing },
                 onOpenCreatePlaylist = openCreate,
                 onPlayQueue = onPlayQueue,
@@ -473,6 +475,30 @@ fun LibraryScreen(
                 total = library.artistCount,
             )
 
+            is LibraryRoute.Folders -> FolderBrowseScreen(
+                repository = application?.networkRepository,
+                initialFolderId = r.folderId,
+                currentTrackId = currentTrackId,
+                activeOutput = activeOutput,
+                onOpenOutputSheet = onOpenOutputSheet,
+                onBack = { route = LibraryRoute.Root },
+                onPlayFolderQueue = { tracks, startIndex, startFromMs, listId, ordered ->
+                    val ctrl = application?.playbackController
+                    if (ctrl != null) {
+                        ctrl.playQueue(
+                            tracks = tracks,
+                            startIndex = startIndex,
+                            startFromMs = startFromMs,
+                            playlistId = listId,
+                            ordered = ordered,
+                        )
+                    } else {
+                        onPlayQueue(tracks, startIndex)
+                    }
+                },
+                onOpenTrackMenu = openMenu,
+            )
+
             LibraryRoute.Missing -> MissingTracksScreen(
                 onBack = { route = LibraryRoute.Root },
                 onSearchTrack = { q -> onOpenSearch(q) },
@@ -522,6 +548,7 @@ private fun LibraryHomeContent(
     onOpenPlaylistsCatalog: () -> Unit,
     onOpenAlbumsCatalog: () -> Unit,
     onOpenArtistsCatalog: () -> Unit,
+    onOpenFolders: () -> Unit,
     onOpenMissing: () -> Unit,
     onOpenCreatePlaylist: () -> Unit,
     onPlayQueue: (List<Track>, Int) -> Unit,
@@ -533,10 +560,17 @@ private fun LibraryHomeContent(
     val isLive = AdminApiHelper.rememberIsLive(app)
     val fling = rememberIosFlingBehavior()
     var missingCount by remember { mutableStateOf(0) }
+    var foldersReady by remember { mutableStateOf(false) }
     val listen = LocalListening.current
-    LaunchedEffect(app, isLive) {
+    LaunchedEffect(app, isLive, library.catalogRevision) {
         if (isLive && app != null) {
             launch { app.networkRepository.refreshPlaylists() }
+        }
+        if (app != null) {
+            launch {
+                val tree = app.networkRepository.loadFoldersTree(summary = true).getOrNull()
+                foldersReady = tree != null && tree.enabled && tree.available
+            }
         }
         if (listen) return@LaunchedEffect
         val (loaded, _) = loadMissingTracks(app)
@@ -745,6 +779,34 @@ private fun LibraryHomeContent(
                             color = palette.ink3,
                             fontSize = DesignTokens.TypeSize.bodyLarge,
                         )
+                    }
+                }
+                if (foldersReady) {
+                    Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp),
+                        elevation = 0.dp,
+                        modifier = Modifier
+                            .height(DesignTokens.Layout.folderToolbarHeightDp)
+                            .clickable(onClick = onOpenFolders),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(start = DesignTokens.Layout.space2xlDp, end = DesignTokens.Layout.folderPillRadiusDp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.folderTagRadiusDp),
+                        ) {
+                            FolderGlyphIcon(tint = palette.ink2, size = DesignTokens.Layout.space3xlDp)
+                            Text(
+                                text = "按文件夹浏览",
+                                color = palette.inkBright,
+                                fontSize = DesignTokens.TypeSize.folderBody,
+                                fontWeight = FontWeight(520),
+                                maxLines = 1,
+                            )
+                            TfVectorIcon(icon = TfIcon.ChevronRight, tint = palette.ink3, size = DesignTokens.Layout.spaceXlDp)
+                        }
                     }
                 }
             }
@@ -1153,7 +1215,14 @@ private fun LibraryHomeContent(
                                 app.playbackStore.state.value.qualityTier.key, libraryRandom = true,
                             ).getOrNull()?.second.orEmpty()
                         } else library.tracks.shuffled().take(ListRules.FOLLOW)
-                        if (songs.isNotEmpty()) onPlayQueue(songs, 0)
+                        if (songs.isNotEmpty()) {
+                            if (app != null) {
+                                app.haptics.mediumClick()
+                                app.playbackController.playQueue(songs, 0, shuffled = true)
+                            } else {
+                                onPlayQueue(songs, 0)
+                            }
+                        }
                         else android.widget.Toast.makeText(context, "暂时没有可随机播放的歌曲", android.widget.Toast.LENGTH_SHORT).show()
                     } finally { drawingSongs = false }
                 }
@@ -1719,7 +1788,7 @@ internal fun PlaylistSquareTile(
                 TfVectorIcon(icon = TfIcon.Play, tint = Color.White, size = 14.dp)
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
         Text(
             text = playlist.name,
             color = palette.inkBright,
@@ -1878,7 +1947,7 @@ fun GlassBackPill(
         shape = RoundedCornerShape(20.dp),
         elevation = 4.dp,
         modifier = modifier
-            .height(38.dp)
+            .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -1918,7 +1987,7 @@ fun OutputPillBadge(
         shape = RoundedCornerShape(22.dp),
         elevation = 4.dp,
         modifier = Modifier
-            .height(38.dp)
+            .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clickable(onClick = onClick),
     ) {
         Row(

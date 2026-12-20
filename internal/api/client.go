@@ -92,6 +92,8 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 
 	// 曲库同步、音频流/下载与封面（封面不依赖 s.Feiniu，只要 s.Library != nil 即可服务本地封面）
 	dev("GET "+clientAPI+"/library/sync", s.clientLibrarySync)
+	dev("GET "+clientAPI+"/folders/tree", s.clientFoldersTree)
+	dev("GET "+clientAPI+"/folders/{id}", s.clientFolderDetail)
 	dev("GET "+clientAPI+"/stream/{ref}", s.clientStream(false))
 	dev("GET "+clientAPI+"/download/{ref}", s.clientStream(true))
 	dev("GET "+clientAPI+"/cover/{id...}", s.clientCover)
@@ -110,6 +112,8 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("GET "+clientAPI+"/playlists", s.clientPlaylists)
 	dev("GET "+clientAPI+"/playlists/{id}", s.clientPlaylistDetail)
 	dev("PUT "+clientAPI+"/playlists/{id}/progress", s.clientPlaylistProgress)
+	dev("PUT "+clientAPI+"/lists/{id}/listening", s.listListening)
+	dev("PUT "+clientAPI+"/lists/{id}/random-exclusion", s.listRandomExclusion)
 
 	dev("GET "+clientAPI+"/charts", s.clientCharts)
 	dev("GET "+clientAPI+"/charts/{platform}", s.clientChartsOf)
@@ -148,8 +152,10 @@ func (s *Server) clientPing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	foldersEnabled, foldersAvailable := s.foldersVisible(r)
 	capabilities := map[string]bool{
 		"library":   s.Library != nil,
+		"folders":   foldersEnabled && foldersAvailable,
 		"live":      s.Live != nil,
 		"stream":    s.Stream != nil,
 		"transcode": s.canMP3(),

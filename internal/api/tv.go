@@ -58,6 +58,8 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	mux.Handle("POST "+tvAPI+"/sync", s.tvAuth(http.HandlerFunc(s.tvSync)))
 	mux.Handle("POST "+tvAPI+"/resolve", s.tvAuth(http.HandlerFunc(s.tvResolve)))
 	read("/playlists", s.libraryPlaylists)
+	read("/folders/tree", s.tvFoldersTree)
+	read("/folders/{id}", s.tvFolderDetail)
 	read("/tracks", s.tvAllTracks) // 全部歌曲，与网页同一份分页
 	read("/tracks/{id}/favorite", s.isFavorite)
 	mux.Handle("PUT "+tvAPI+"/tracks/{id}/favorite", s.tvAuth(http.HandlerFunc(s.favorite)))
@@ -285,7 +287,15 @@ func (s *Server) tvShelf(w http.ResponseWriter, r *http.Request) {
 	}
 	picks, albums, artists := s.Library.TVBrowse(time.Now(), batch)
 	favorites := len(s.Library.FavoriteIDs())
-	writeJSON(w, http.StatusOK, map[string]any{"picks": tvTracks(picks), "albums": albums, "artists": artists, "favorite_count": favorites})
+	foldersEnabled, foldersAvailable := s.foldersVisible(r)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"picks":             tvTracks(picks),
+		"albums":            albums,
+		"artists":           artists,
+		"favorite_count":    favorites,
+		"folders_enabled":   foldersEnabled,
+		"folders_available": foldersAvailable,
+	})
 }
 
 func (s *Server) tvSearch(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +350,7 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 		out = append(out, tvTrack{Online: x.Online, Title: x.Title, Artist: x.Artist, Album: x.Album, DurationMS: x.DurationMS, Cover: x.Cover,
 			Source: x.Source, Origin: x.Origin, ByName: named})
 	}
-	key, rules := s.playlistScope(r, q.Get("source"), q.Get("id"))
+	key, rules := s.playlistScope(r, q.Get("source"), q.Get("id"), q.Get("only"))
 	resume := s.resumeOf(r.Context(), key, rules, songs)
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "tracks": out, "playlist_id": key, "listening": rules, "resume": resume})
 }

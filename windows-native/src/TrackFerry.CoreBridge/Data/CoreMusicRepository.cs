@@ -635,7 +635,17 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 {
                     var root = doc.RootElement;
                     var pageVersion = GetLong(root, "version", nextVersion);
-                    if (pageVersion > nextVersion) nextVersion = pageVersion;
+                    var full = GetBool(root, "full_sync");
+                    if (page == 0 && full && !isFullSync)
+                    {
+                        // The server invalidated the old scope or pruned the change log.
+                        stagingMap.Clear();
+                        stagingOrder.Clear();
+                        isFullSync = true;
+                    }
+                    if (page > 0 && (full != isFullSync || (full && pageVersion != nextVersion))) return false;
+                    if (!isFullSync && pageVersion < startSince) return false;
+                    nextVersion = pageVersion;
 
                     if (root.TryGetProperty("tracks", out var tArr) && tArr.ValueKind == JsonValueKind.Array)
                     {
@@ -681,16 +691,25 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
                     var hasMore = GetBool(root, "has_more");
                     var nextCursor = GetLong(root, "next_cursor");
-                    if (!hasMore || nextCursor <= cursor)
+                    if (!hasMore)
                     {
                         completed = true;
                         break;
                     }
-                    cursor = nextCursor;
+                    if (isFullSync)
+                    {
+                        if (nextCursor <= cursor) return false;
+                        cursor = nextCursor;
+                    }
+                    else
+                    {
+                        if (pageVersion <= startSince) return false;
+                        startSince = pageVersion;
+                    }
                 }
             }
 
-            if (!completed) return false;
+            if (!completed || serverKey != CurrentServerKey()) return false;
 
             var mergedTracks = new List<TrackItem>(stagingMap.Count);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

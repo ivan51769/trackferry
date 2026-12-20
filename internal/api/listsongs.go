@@ -6,13 +6,15 @@ import (
 	"slices"
 	"time"
 
+	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 )
 
-func (s *Server) playlistScope(r *http.Request, source, id string) (key string, rules lists.Listening) {
+func (s *Server) playlistScope(r *http.Request, source, id, only string) (key string, rules lists.Listening) {
 	if s.Lists == nil || id == "" {
 		return
 	}
@@ -21,11 +23,29 @@ func (s *Server) playlistScope(r *http.Request, source, id string) (key string, 
 		key = s.Lists.PlaylistKey(r.Context(), id)
 	case "album":
 		key = lists.AlbumKey(id)
+	case "folder":
+		node, ok := s.Library.Snapshot().FolderNode(id)
+		if !ok {
+			return
+		}
+		key = lists.FolderPlaybackKey(node.ID, folderRecursive(node, only))
 	default:
 		return
 	}
 	rules = s.Lists.PlaylistListening(r.Context(), key)
 	return
+}
+
+func folderRecursive(node library.FolderNode, only string) bool {
+	return only == "recursive" || only == "" && node.DirectTracks == 0
+}
+
+func checkFolderQueue(w http.ResponseWriter, node library.FolderNode, recursive bool) bool {
+	if node.Count(recursive) > listrules.MaxQueue {
+		writeError(w, 400, "large_queue", "一次最多播放 20,000 首，请选择子目录或较小的歌单")
+		return false
+	}
+	return true
 }
 
 // listSong is one song of something played through: a song of the library (ID) or an online one
@@ -68,6 +88,34 @@ func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id
 		}
 		slices.Reverse(all)
 		list, es = "我的收藏", all
+	case source == "folder":
+		if only != "" && only != "direct" && only != "recursive" {
+			writeError(w, 400, "bad_scope", "请选择本层歌曲或包含子目录")
+			return
+		}
+		view := s.Library.Snapshot()
+		node, found := view.FolderNode(id)
+		if !found {
+			writeError(w, 404, "no_folder", "找不到这个文件夹")
+			return
+		}
+		recursive := folderRecursive(node, only)
+		if !checkFolderQueue(w, node, recursive) {
+			return
+		}
+		if order == "" && s.Lists != nil && s.Lists.PlaylistListening(r.Context(), lists.FolderKey(node.ID)).ByTitle {
+			order = "title"
+		}
+		list = "文件夹“" + node.Name + "”"
+		songs = make([]listSong, 0, node.Count(recursive))
+		for t := range view.FolderRows(node.ID, recursive, order) {
+			songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Ref: "lib:" + t.ListPath(), Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
+		}
+		if len(songs) == 0 {
+			writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
+			return
+		}
+		return list, songs, true
 	default:
 		var ids []int64
 		if list, ids, ok = s.collect(w, r, source, id, name, picks, order); !ok {
@@ -146,16 +194,20 @@ func (s *Server) resumeOf(ctx context.Context, key string, rules lists.Listening
 	if s.Lists == nil || key == "" || !rules.Remember {
 		return nil
 	}
-	entries := make([]lists.Entry, 0, len(songs))
-	for _, song := range songs {
-		e := lists.Entry{Ref: song.Ref, Title: song.Title, Key: song.Online, State: lists.StateOnline}
-		if song.ID > 0 {
-			e.State = lists.StateLibrary
-			e.Track = &store.TrackRow{ID: song.ID, DurationMS: song.DurationMS}
+	return s.Lists.ResumeEntries(ctx, key, func(yield func(lists.Entry) bool) {
+		var track store.TrackRow
+		for _, song := range songs {
+			e := lists.Entry{Ref: song.Ref, Title: song.Title, Key: song.Online, State: lists.StateOnline}
+			if song.ID > 0 {
+				e.State = lists.StateLibrary
+				track.ID = song.ID
+				e.Track = &track
+			}
+			if !yield(e) {
+				return
+			}
 		}
-		entries = append(entries, e)
-	}
-	return s.Lists.ResumePlaylist(ctx, key, entries)
+	})
 }
 
 func resumeStart(songs []listSong, resume *lists.Resume) (int, int64, bool) {

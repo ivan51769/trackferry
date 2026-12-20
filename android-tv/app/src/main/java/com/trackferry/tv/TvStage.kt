@@ -78,7 +78,15 @@ internal fun StageIcon(glyph: TvGlyph, modifier: Modifier = Modifier, color: Col
             else drawCircle(color, r * u, Offset(x * u, y * u), style = Stroke(1.55f * u))
         }
         when (glyph) {
-            TvGlyph.Play -> path(7f, 3.5f, 20f, 12f, 7f, 20.5f, close = true, filled = true)
+            TvGlyph.Play -> drawPath(Path().apply {
+                moveTo(8.1f * u, 6.72f * u)
+                cubicTo(8.1f * u, 5.46f * u, 9.48f * u, 4.68f * u, 10.56f * u, 5.34f * u)
+                lineTo(19.22f * u, 10.62f * u)
+                cubicTo(20.26f * u, 11.25f * u, 20.26f * u, 12.75f * u, 19.22f * u, 13.38f * u)
+                lineTo(10.56f * u, 18.66f * u)
+                cubicTo(9.48f * u, 19.32f * u, 8.1f * u, 18.54f * u, 8.1f * u, 17.28f * u)
+                close()
+            }, color)
             TvGlyph.Pause -> for (x in listOf(6f, 13.5f)) drawRoundRect(color, Offset(x * u, 4f * u), Size(4.5f * u, 16f * u), CornerRadius(1.2f * u))
             TvGlyph.Previous -> { line(5f, 5f, 5f, 19f); path(19f, 4f, 7f, 12f, 19f, 20f, close = true, filled = true) }
             TvGlyph.Next -> { line(19f, 5f, 19f, 19f); path(5f, 4f, 17f, 12f, 5f, 20f, close = true, filled = true) }

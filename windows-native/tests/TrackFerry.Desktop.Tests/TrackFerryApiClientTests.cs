@@ -345,6 +345,11 @@ public sealed class TrackFerryApiClientTests
                         ("GET", "/api/client/v1/playlists/pl-guid-1") => """{"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"},{"state":"missing"},{"track":{"id":2}}],"resume":{"index":3,"position_ms":42000}}""",
                         ("GET", "/api/client/v1/playlists?source=all") => """{"playlists":[{"guid":"pl-guid-1","name":"深夜","trackCount":12,"local":true},{"guid":"feiniu~demo","from":"示例音乐","name":"航线","trackCount":0}]}""",
                         ("GET", "/api/client/v1/playlists?source=local") => """{"playlists":[],"sources":[{"id":"local","name":"本地","can_create":true},{"id":"navidrome","name":"示例曲库","can_create":true},{"id":"folder","name":"只读"}]}""",
+                        ("GET", "/api/client/v1/folders/tree?summary=1") => """{"enabled":true,"available":true}""",
+                        ("GET", var p) when p.StartsWith("/api/client/v1/folders/") && p.Contains("only=direct") =>
+                            """{"folder":{"id":"fld:files:root"},"tracks":[{"id":2,"title":"乙"}],"playback_id":"libfolder:fld:files:root"}""",
+                        ("GET", var p) when p.StartsWith("/api/client/v1/folders/") && p.Contains("only=recursive") =>
+                            """{"folder":{"id":"fld:files:root"},"tracks":[{"id":2,"title":"乙"},{"id":1,"title":"甲"}],"list_id":"libfolder:fld:files:root","playback_id":"libfolder:fld:files:root:recursive","listening":{"ordered":true,"remember":true},"resume":{"recursive":true,"track_id":1,"index":0,"position_ms":3100}}""",
                         ("GET", "/api/here?source=library_random") => """{"songs":[{"id":2,"title":"晚风"},{"id":1,"title":"微光"}]}""",
                         ("GET", var pathValue) when pathValue.StartsWith("/api/lists/chart") => """{"entries":[{"state":"online","key":"subsonic-test:disc:7/track+2","title":"潮汐来信","source":"subsonic-test"},{"state":"online","key":"name:示例歌\t示例歌手","title":"示例歌","by_name":true}]}""",
                         _ => "{\"ok\":true}"
@@ -364,6 +369,23 @@ public sealed class TrackFerryApiClientTests
         using var repo = new CoreMusicRepository(testDataDir, "test-pc", router);
         repo.ConfigureServer(new ServerEndpointConfig("srv-1", "Mock", baseUrl, "", "tok-1"));
         await router.EvaluateRouteAsync(forceWan: false);
+
+        using var folderClient = new HttpTrackFerryApiClient(baseUrl, bearerToken: "tok-1");
+        repo.AttachApiClient(folderClient);
+        var summary = await repo.GetFoldersTreeAsync(summary: true);
+        Assert.True(summary.Enabled && summary.Available);
+        Assert.Empty(summary.Nodes);
+        var direct = await repo.GetFolderDetailAsync("fld:files:root", recursive: false);
+        Assert.NotNull(direct);
+        Assert.Equal("2", Assert.Single(direct.Tracks).Id);
+        Assert.Equal("libfolder:fld:files:root", direct.PlaybackId);
+        var folder = await repo.GetFolderDetailAsync("fld:files:root", recursive: true);
+        Assert.NotNull(folder);
+        Assert.True(folder.Listening.Ordered);
+        Assert.True(folder.Resume?.Recursive);
+        Assert.Equal("libfolder:fld:files:root:recursive", folder.PlaybackId);
+        Assert.Equal(1, folder.IndexFor(folder.Resume));
+        Assert.Equal(-1, folder.IndexFor(folder.Resume! with { TrackId = "missing" }));
 
         // P9: 两页分页同步合并
         var tracks = await repo.GetLibraryTracksAsync();

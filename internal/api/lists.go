@@ -234,9 +234,13 @@ func (s *Server) playlistProgress(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listRandomExclusion(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Exclude bool `json:"exclude"`
+		Exclude *bool `json:"exclude"`
 	}
 	if !readJSON(w, r, &req) || !s.hasLists(w) {
+		return
+	}
+	if req.Exclude == nil {
+		writeError(w, 400, "bad_rule", "请明确选择是否排除随机播放")
 		return
 	}
 	listID := r.PathValue("id")
@@ -245,11 +249,11 @@ func (s *Server) listRandomExclusion(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	if err := s.Lists.SetRandomExcluded(ctx, listID, req.Exclude); err != nil {
+	if err := s.Lists.SetRandomExcluded(ctx, listID, *req.Exclude); err != nil {
 		listError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"random_excluded": req.Exclude})
+	writeJSON(w, http.StatusOK, map[string]bool{"random_excluded": *req.Exclude})
 }
 
 // libraryPlaylistAdd puts a song of the library or an online one into a playlist.
@@ -349,7 +353,9 @@ func (s *Server) writeFavorites(w http.ResponseWriter, r *http.Request, song lis
 	if song.Track > 0 {
 		reply["track_id"] = song.Track
 		if changed > 0 && s.Store != nil {
-			_, _ = s.Store.RecordLibraryChange(r.Context(), store.EntityTrack, strconv.FormatInt(song.Track, 10), store.ChangeUpsert)
+			if version, err := s.Store.RecordLibraryChange(context.WithoutCancel(r.Context()), store.EntityTrack, strconv.FormatInt(song.Track, 10), store.ChangeUpsert); err == nil && s.Library != nil {
+				s.Library.PublishFavorite(version)
+			}
 		}
 	} else {
 		reply["online"] = song.Key

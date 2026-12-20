@@ -269,6 +269,11 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.home = h
 	s.mu.Unlock()
+	if s.Lib != nil {
+		s.Lib.SetLoadHook(func(ctx context.Context) {
+			_ = s.favoriteMarks(ctx)
+		})
+	}
 	return s.useLocal(ctx)
 }
 
@@ -334,7 +339,7 @@ func (s *Service) useLocal(ctx context.Context) error {
 			if !s.local() && t.GUID != "" {
 				continue // already represented by the remote collection
 			}
-			items = append(items, store.ListItem{Ref: refLibrary + t.Path, Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS})
+			items = append(items, store.ListItem{Ref: refLibrary + t.ListPath(), Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS})
 		}
 		if _, err := s.St.AddListItems(ctx, fav.ID, items); err != nil && !errors.Is(err, store.ErrListFull) {
 			return err
@@ -348,6 +353,9 @@ func (s *Service) useLocal(ctx context.Context) error {
 
 // mark puts the favourites kept here on the library.
 func (s *Service) markLocal(ctx context.Context) error {
+	if s.Lib == nil {
+		return nil
+	}
 	fav, err := s.St.Favorites(ctx)
 	if err != nil {
 		return err
@@ -361,6 +369,9 @@ func (s *Service) markLocal(ctx context.Context) error {
 		if p, ok := strings.CutPrefix(it.Ref, refLibrary); ok {
 			marks[p] = true
 		}
+		if e := s.resolveLocalFavorite(it); e.Track != nil {
+			marks[e.Track.ListPath()] = true
+		}
 	}
 	s.Lib.SetCombinedMarks(marks)
 	return nil
@@ -371,8 +382,14 @@ func (s *Service) markLocal(ctx context.Context) error {
 func (s *Service) resolve(it store.ListItem) Entry {
 	e := Entry{Ref: it.Ref, Title: it.Title, Artist: it.Artist, Album: it.Album, DurationMS: it.DurationMS, State: StateMissing, saved: it.Song}
 	if p, ok := strings.CutPrefix(it.Ref, refLibrary); ok {
-		if t, ok := s.Lib.ByPath(p); ok {
+		if t, ok := s.Lib.ByListPath(p); ok {
 			e.State, e.Track = StateLibrary, &t
+			return e
+		}
+		// A previous root may contain a different recording with identical tags.
+		// Preserve the original entry instead of silently choosing a namesake.
+		if s.Lib.OtherMusicRoot(p) {
+			e.Why = "来自其他音乐目录，切回原目录后可播放"
 			return e
 		}
 	}
@@ -443,7 +460,7 @@ func (s *Service) item(ctx context.Context, sg Song) (store.ListItem, error) {
 		if !ok {
 			return store.ListItem{}, ErrGoneSong
 		}
-		return store.ListItem{Ref: refLibrary + t.Path, Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS}, nil
+		return store.ListItem{Ref: refLibrary + t.ListPath(), Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS}, nil
 	case sg.Key != "":
 		// 榜单、歌单里本平台放不了的歌，前端给的是按歌名找的键：按歌名、歌手记下即可。
 		if title, artist, byName := online.ByName(sg.Key); byName {
@@ -613,6 +630,9 @@ func (s *Service) Playlist(ctx context.Context, id string) (List, []Entry, error
 	if aid, ok := strings.CutPrefix(id, libAlbumPrefix); ok {
 		return s.libraryAlbum(ctx, aid)
 	}
+	if fid, ok := strings.CutPrefix(id, libFolderPrefix); ok {
+		return s.libraryFolder(ctx, fid)
+	}
 	l, es, err := s.playlist(ctx, id)
 	if err == nil && s.PlaylistListening(ctx, id).ByTitle {
 		sortPlaylist(es)
@@ -624,8 +644,35 @@ func (s *Service) Playlist(ctx context.Context, id string) (List, []Entry, error
 // 按这个键记。
 const libAlbumPrefix = "libalbum:"
 
+// libFolderPrefix 开头的是曲库里的一个文件夹：顺序与进度、不参与随机与歌单/专辑共用一套键空间。
+const libFolderPrefix = "libfolder:"
+
 // AlbumKey 是曲库专辑在顺序与进度、随机排除里用的键。
 func AlbumKey(id string) string { return libAlbumPrefix + id }
+
+// FolderKey 是曲库文件夹在顺序与进度、随机排除里用的键。
+func FolderKey(id string) string { return libFolderPrefix + id }
+
+// libraryFolder 把曲库里的一个文件夹当成只读列表，供顺序与进度、跨设备断点与随机排除共用。
+func (s *Service) libraryFolder(ctx context.Context, id string) (List, []Entry, error) {
+	if s.Lib == nil || id == "" {
+		return List{}, nil, ErrNoList
+	}
+	sortMode := "source"
+	if s.PlaylistListening(ctx, FolderKey(id)).ByTitle {
+		sortMode = "title"
+	}
+	node, ts, ok := s.Lib.FolderTracks(id, false, sortMode)
+	if !ok {
+		return List{}, nil, ErrNoList
+	}
+	es := make([]Entry, 0, len(ts))
+	for _, t := range ts {
+		track := t
+		es = append(es, Entry{Ref: refLibrary + track.ListPath(), Title: track.Title, Artist: track.Artist, Album: track.Album, DurationMS: track.DurationMS, State: StateLibrary, Track: &track})
+	}
+	return List{ID: FolderKey(id), Name: node.Name, Cover: node.Cover, Tracks: len(es)}, es, nil
+}
 
 // libraryAlbum 把曲库的一张专辑当成一张只读歌单列出来；排序和专辑页一致。
 func (s *Service) libraryAlbum(ctx context.Context, id string) (List, []Entry, error) {
@@ -641,7 +688,7 @@ func (s *Service) libraryAlbum(ctx context.Context, id string) (List, []Entry, e
 	}
 	es := make([]Entry, 0, len(ts))
 	for _, t := range ts {
-		es = append(es, Entry{Ref: refLibrary + t.Path, Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, State: StateLibrary, Track: &t})
+		es = append(es, Entry{Ref: refLibrary + t.ListPath(), Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, State: StateLibrary, Track: &t})
 	}
 	return List{ID: AlbumKey(id), Name: a.Name, Tracks: len(es)}, es, nil
 }
@@ -1087,7 +1134,7 @@ func (s *Service) copyFrom(ctx context.Context, r library.Server, c *Copied) err
 		for _, f := range songs {
 			e := s.fromRemote(r, f)
 			if e.Track != nil {
-				e.Ref = refLibrary + e.Track.Path // the copy shown: a song two servers hold is kept once
+				e.Ref = refLibrary + e.Track.ListPath() // the copy shown: a song two servers hold is kept once
 			}
 			out = append(out, store.ListItem{Ref: e.Ref, Title: e.Title, Artist: e.Artist, Album: e.Album, DurationMS: e.DurationMS})
 		}
@@ -1225,8 +1272,10 @@ func (s *Service) Remove(ctx context.Context, id, ref, title, artist string) (re
 			return false, err
 		}
 		changed, err := s.St.RemoveListItem(ctx, fav.ID, it)
-		if p, ok := strings.CutPrefix(ref, refLibrary); ok && changed {
-			s.Lib.Mark(p, false)
+		if changed {
+			if e := s.favoriteMarks(context.WithoutCancel(ctx)); e != nil && err == nil {
+				err = e
+			}
 		}
 		return changed, err
 	}
@@ -1251,7 +1300,7 @@ func (s *Service) Remove(ctx context.Context, id, ref, title, artist string) (re
 	if guid, ok := strings.CutPrefix(p, r.Prefix()); ok && guid != "" && id != "favorites" {
 		return r.PutInPlaylist(ctx, raw, guid, false)
 	}
-	shown, ok := s.Lib.ByPath(p)
+	shown, ok := s.Lib.ByListPath(p)
 	if !ok {
 		return false, library.ErrNotRemote
 	}

@@ -82,9 +82,12 @@ fun TfVectorIcon(
         when (icon) {
             TfIcon.Play -> {
                 val p = Path().apply {
-                    moveTo(7.2f * s, 4.6f * s)
-                    lineTo(19.6f * s, 12f * s)
-                    lineTo(7.2f * s, 19.4f * s)
+                    moveTo(8.1f * s, 6.72f * s)
+                    cubicTo(8.1f * s, 5.46f * s, 9.48f * s, 4.68f * s, 10.56f * s, 5.34f * s)
+                    lineTo(19.22f * s, 10.62f * s)
+                    cubicTo(20.26f * s, 11.25f * s, 20.26f * s, 12.75f * s, 19.22f * s, 13.38f * s)
+                    lineTo(10.56f * s, 18.66f * s)
+                    cubicTo(9.48f * s, 19.32f * s, 8.1f * s, 18.54f * s, 8.1f * s, 17.28f * s)
                     close()
                 }
                 drawPath(p, color = tint, style = Fill)

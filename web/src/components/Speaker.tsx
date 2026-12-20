@@ -45,7 +45,7 @@ function ModeSwitch({ device, onChange }: { device: Device; onChange: (d: Device
               aria-checked={device.mode === m}
               className={`seg seg-${m} ${device.mode === m ? 'on' : ''}`}
               disabled={locked || !device.in_account}
-              title={locked ? '未在 config.yaml 的 takeover_speakers 中放行' : modeHint[m]}
+              title={locked ? '未在 config.yaml 的 takeover_speakers 中放行' : m === 'takeover' && !device.takeover_allowed ? '当前模式未生效，语音点歌只会记录' : modeHint[m]}
               onClick={() => set(m)}
             >
               {busy === m && <span className="spinner spinner-tiny" />}
@@ -202,10 +202,29 @@ function Body({ mode, state }: { mode: Mode; state?: WatchStatus['state'] }) {
 function rowStatus(device: Device, watch: WatchStatus | undefined, song: string | undefined): { text: string; bad?: boolean } | null {
   if (!device.in_account) return { text: '已不在账号中' };
   if (device.mode === 'off') return null;
+  if (device.mode === 'takeover' && !device.takeover_allowed) return { text: '接管未放行，语音点歌只记录', bad: true };
   if (watch?.state === 'error') return { text: `读不到音箱，会自动重试${watch.error ? `：${watch.error}` : ''}`, bad: true };
   if (song) return { text: `在放 ${song}` };
   if (watch?.state === 'listening' && watch.idle) return { text: '正在听 · 一阵没人说话，读得慢些' };
   return watch ? { text: watchText[watch.state] } : null;
+}
+
+function TakeoverGuide({ device }: { device: Device }) {
+  if (!device.in_account || device.takeover_allowed) return null;
+  const primary = device.name || device.alias || '这台音箱';
+  const secondary = device.alias && device.alias !== primary ? device.alias : '';
+  return (
+    <div className="spk-guide" role="alert">
+      <strong>{device.mode === 'takeover' ? '语音接管还没有生效' : '还不能打开语音接管'}</strong>
+      <p>{device.mode === 'takeover' ? '模式已经记住了，但当前配置没有放行。语音点歌会被记录，小爱不会被打断。' : '这台音箱还没有在部署配置中放行，接管按钮暂时不能使用。'}</p>
+      <ol>
+        <li>在 <code>config.yaml</code> 的 <code>takeover_speakers</code> 中加入 <code>{primary}</code>{secondary && <> 或 <code>{secondary}</code></>}。</li>
+        <li>保存配置并重启 TrackFerry。</li>
+        <li>回来确认音箱显示“接管”，再说“随机播放”验证。</li>
+      </ol>
+      <small>下面的接管测试只检查音箱能否播放测试音频，不检查语音放行。</small>
+    </div>
+  );
 }
 
 /** One speaker as one row of the list; its settings open over the page. */
@@ -244,9 +263,11 @@ function SpeakerSettings({ device, watch, onChange, tests, onClose, onAI }: { de
       <p className="spk-meta">{deviceSubtitle(device)}{on && watch ? <span className={watch.state === 'error' ? 'bad' : ''}>{watchText[watch.state]}{watch.error ? `：${watch.error}` : watch.recorded > 0 ? `，启动后听到 ${watch.recorded} 次点歌` : ''}</span> : null}</p>
       <section className="spk-part">
         <ModeSwitch device={device} onChange={onChange} />
-        <p className="spk-hint">{device.in_account ? modeHint[device.mode] : '设置会保留，重新绑定后恢复。'}{device.in_account && !device.takeover_allowed && device.mode !== 'takeover' && <> 接管要先在 config.yaml 的 <code>takeover_speakers</code> 里写上它的名字。</>}</p>
+        {device.in_account && device.takeover_allowed && <p className="spk-hint">{modeHint[device.mode]}</p>}
+        {!device.in_account && <p className="spk-hint">设置会保留，重新绑定后恢复。</p>}
+        <TakeoverGuide device={device} />
       </section>
-      {on && device.mode === 'takeover' && <section className="spk-part"><HushPick device={device} onChange={onChange} /></section>}
+      {on && device.mode === 'takeover' && device.takeover_allowed && <section className="spk-part"><HushPick device={device} onChange={onChange} /></section>}
       {on && device.has_both_routes && <section className="spk-part"><RoutePinPick device={device} onChange={onChange} /></section>}
       {on && (device.can_mp3 || device.server_mp3 || device.mp3 || noFLAC) && <section className="spk-part"><MP3Switch device={device} noFLAC={noFLAC} onChange={onChange} /></section>}
       {on && device.uses_music_api && <section className="spk-part"><CoverAudioPick device={device} onChange={onChange} /></section>}

@@ -449,6 +449,10 @@ func (s *Server) Handler() http.Handler {
 	if s.Library != nil && s.Router != nil {
 		member("GET /api/library", s.libraryStatus)
 		admin("PUT /api/library/sources", s.librarySources)
+		admin("PUT /api/library/folders/setting", s.libraryFoldersSetting)
+		admin("PUT /api/library/folder/dir", s.libraryFolderDir)
+		member("GET /api/library/folders/tree", s.libraryFoldersTree)
+		member("GET /api/library/folders/{id}", s.libraryFolderDetail)
 		member("GET /api/library/search", s.librarySearch)
 		admin("POST /api/library/scan", s.libraryScan)
 		admin("POST /api/library/forget-empty", s.libraryForgetEmpty)
@@ -619,9 +623,20 @@ func (s *Server) checks(ctx context.Context) []check {
 	}
 	data := fscheck.CheckData(s.Config.DataDir)
 	// The folder is optional: with 飞牛音乐 nothing is mounted.
-	if _, err := os.Stat(s.Config.MusicDir); err == nil {
-		music := fscheck.CheckMusic(s.Config.MusicDir)
-		out = append(out, check{Name: "music_read_only", OK: music.OK(), Error: music.Error})
+	if dir := s.musicDir(); dir != "" {
+		if _, err := os.Stat(dir); err == nil {
+			music := fscheck.CheckMusic(dir)
+			if s.Packaged {
+				// 飞牛可授权读写用于转存，Docker 仍检查只读挂载。
+				c := check{Name: "music_readable", OK: music.Readable}
+				if !c.OK {
+					c.Error = music.Error
+				}
+				out = append(out, c)
+			} else {
+				out = append(out, check{Name: "music_read_only", OK: music.OK(), Error: music.Error})
+			}
+		}
 	}
 	return append(out, db,
 		check{Name: "data_writable", OK: data.Writable, Error: data.Error})
@@ -647,7 +662,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"started_at":         s.started.UTC(),
 		"uptime_s":           int(time.Since(s.started).Seconds()),
 		"process":            map[string]int{"uid": os.Getuid(), "gid": os.Getgid()},
-		"music":              fscheck.CheckMusic(s.Config.MusicDir),
+		"music":              fscheck.CheckMusic(s.musicDir()),
 		"data":               fscheck.CheckData(s.Config.DataDir),
 		"current_boot":       s.Boot,
 		"takeover_supported": len(s.Config.TakeoverSpeakers) > 0,
@@ -1272,7 +1287,7 @@ func (s *Server) serverMP3() bool {
 func (s *Server) canMP3() bool { return (s.Stream != nil && s.Stream.FFmpeg()) || s.serverMP3() }
 
 func (s *Server) takeoverAllowed(d store.Device) bool {
-	return s.Config.TakeoverAllowed(firstNonEmpty(d.Alias, d.Name))
+	return s.Config.TakeoverAllowed(d.Alias, d.Name)
 }
 
 func (s *Server) deviceViews(devs []store.Device) []deviceView {

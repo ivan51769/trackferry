@@ -3,6 +3,7 @@ package library
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"trackferry/internal/store"
 )
@@ -30,6 +31,52 @@ func (l *Library) setMarks(paths map[string]bool, combined bool) {
 	l.idx = x.mark(paths, combined)
 }
 
+// ListPath references of a different music root must never match by relative path.
+func (x *index) listIndex(ref string) (int, bool) {
+	path := ref
+	if strings.HasPrefix(path, "/") {
+		if x.listRoot == "" {
+			return 0, false
+		}
+		var ok bool
+		path, ok = strings.CutPrefix(path, "/"+x.listRoot+"/")
+		if !ok {
+			return 0, false
+		}
+	}
+	i, ok := x.byPath[path]
+	if !ok {
+		return 0, false
+	}
+	t := x.rows[i]
+	if t.ListPath() == ref {
+		return i, true
+	}
+	for _, twin := range x.twins[t.ID] {
+		if twin.ListPath() == ref {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (l *Library) OtherMusicRoot(ref string) bool {
+	root := l.ListRoot()
+	if strings.HasPrefix(ref, "/") {
+		return root == "" || !strings.HasPrefix(ref, "/"+root+"/")
+	}
+	return root != "" && l.ServerOf(ref) == nil && defaultSourceOf(store.TrackRow{GUID: "remote", Path: ref}) == ""
+}
+
+func (l *Library) ByListPath(ref string) (store.TrackRow, bool) {
+	x := l.index()
+	i, ok := x.listIndex(ref)
+	if !ok {
+		return store.TrackRow{}, false
+	}
+	return x.rows[i], true
+}
+
 // Mark marks one song of the library, or takes the mark off, while the marks are in use.
 func (l *Library) Mark(path string, on bool) {
 	l.mu.Lock()
@@ -44,7 +91,7 @@ func (l *Library) Mark(path string, on bool) {
 		delete(l.marks, path)
 	}
 	x := *l.idx
-	i, ok := x.byPath[path]
+	i, ok := x.listIndex(path)
 	if !ok {
 		return
 	}
@@ -84,11 +131,11 @@ func (x *index) originalMark(i int, remoteOnly bool) bool {
 
 func (x *index) marked(i int, paths map[string]bool) bool {
 	row := x.rows[i]
-	if paths[row.Path] {
+	if paths[row.ListPath()] {
 		return true
 	}
 	for _, twin := range x.twins[row.ID] {
-		if paths[twin.Path] {
+		if paths[twin.ListPath()] {
 			return true
 		}
 	}

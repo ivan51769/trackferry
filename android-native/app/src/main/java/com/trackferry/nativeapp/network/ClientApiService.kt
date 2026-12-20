@@ -92,6 +92,71 @@ data class PlaylistDetailPayload(
     val lastPlayedPositionMs: Long = 0L,
 )
 
+data class FolderNodePayload(
+    val id: String,
+    val parentId: String = "",
+    val name: String,
+    val source: String = "",
+    val sourceName: String = "",
+    val relPath: String = "",
+    val coverUrl: String? = null,
+    val previewCoverUrls: List<String> = emptyList(),
+    val directTracks: Int = 0,
+    val totalTracks: Int = 0,
+    val childCount: Int = 0,
+    val addedMs: Long = 0L,
+    val randomExcluded: Boolean = false,
+    val inheritedExcluded: Boolean = false,
+)
+
+data class FolderBreadcrumbPayload(
+    val id: String,
+    val name: String,
+)
+
+data class FolderTreePayload(
+    val enabled: Boolean = true,
+    val available: Boolean = false,
+    val rootId: String = "",
+    val multiSource: Boolean = false,
+    val nodes: List<FolderNodePayload> = emptyList(),
+    val missingSources: List<String> = emptyList(),
+)
+
+data class FolderListeningPayload(
+    val ordered: Boolean = false,
+    val remember: Boolean = false,
+    val byTitle: Boolean = false,
+)
+
+data class FolderResumePayload(
+    val ref: String = "",
+    val trackId: String = "",
+    val title: String = "",
+    val positionMs: Long = 0L,
+    val index: Int = 0,
+    val recursive: Boolean = false,
+)
+
+data class FolderDetailPayload(
+    val folder: FolderNodePayload,
+    val breadcrumbs: List<FolderBreadcrumbPayload> = emptyList(),
+    val children: List<FolderNodePayload> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+    val listId: String = "",
+    val listening: FolderListeningPayload = FolderListeningPayload(),
+    val randomExcluded: Boolean = false,
+    val inheritedFrom: FolderBreadcrumbPayload? = null,
+    val resume: FolderResumePayload? = null,
+    val playbackId: String = "",
+) {
+    fun indexFor(saved: FolderResumePayload?): Int = when {
+        saved == null -> if (tracks.isEmpty()) -1 else 0
+        saved.trackId.isBlank() -> -1
+        else -> tracks.indexOfFirst { it.id == saved.trackId }
+    }
+}
+
 data class HandoffRefItem(
     val id: Long = 0L,
     val online: String = "",
@@ -734,6 +799,231 @@ class ClientApiService(
                 true
             }
         }
+    }
+
+    suspend fun getFoldersTree(baseUrl: String, token: String, summary: Boolean = false): Result<FolderTreePayload> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = authorizedBuilder(
+                    "${baseUrl.trimEnd('/')}/api/client/v1/folders/tree" + if (summary) "?summary=1" else "",
+                    token,
+                ).get().build()
+                baseClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error(extractErrorMessage(body, "获取目录树失败：HTTP ${resp.code}"))
+                    parseFolderTreeJson(JSONObject(body), baseUrl)
+                }
+            }
+        }
+
+    suspend fun getFolderDetail(
+        baseUrl: String,
+        token: String,
+        folderId: String,
+        childSort: String = "name",
+        sort: String = "",
+        qualityKey: String = "original",
+        recursive: Boolean? = null,
+    ): Result<FolderDetailPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = folderId.ifBlank { "root" }
+            val query = buildString {
+                if (childSort.isNotBlank()) append("child_sort=").append(encodeQuery(childSort))
+                if (recursive != null) {
+                    if (isNotEmpty()) append('&')
+                    append(if (recursive) "only=recursive" else "only=direct")
+                }
+                if (sort.isNotBlank()) {
+                    if (isNotEmpty()) append('&')
+                    append("sort=").append(encodeQuery(sort))
+                }
+            }
+            val url = "${baseUrl.trimEnd('/')}/api/client/v1/folders/${encodePath(target)}" +
+                if (query.isNotEmpty()) "?$query" else ""
+            val req = authorizedBuilder(url, token).get().build()
+            baseClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error(extractErrorMessage(body, "获取文件夹详情失败：HTTP ${resp.code}"))
+                parseFolderDetailJson(JSONObject(body), baseUrl, token, qualityKey)
+            }
+        }
+    }
+
+    suspend fun setListListening(
+        baseUrl: String,
+        token: String,
+        listId: String,
+        listening: FolderListeningPayload,
+    ): Result<FolderListeningPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bodyJson = JSONObject()
+                .put("ordered", listening.ordered)
+                .put("remember", listening.remember)
+                .put("by_title", listening.byTitle)
+                .toString()
+            val req = authorizedBuilder(
+                "${baseUrl.trimEnd('/')}/api/client/v1/lists/${encodePath(listId)}/listening",
+                token,
+            ).put(bodyJson.toRequestBody(jsonMediaType)).build()
+            baseClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error(extractErrorMessage(body, "更新顺序与进度失败：HTTP ${resp.code}"))
+                val obj = JSONObject(body)
+                FolderListeningPayload(
+                    ordered = obj.optBoolean("ordered", listening.ordered),
+                    remember = obj.optBoolean("remember", listening.remember),
+                    byTitle = obj.optBoolean("by_title", listening.byTitle),
+                )
+            }
+        }
+    }
+
+    suspend fun setListRandomExclusion(
+        baseUrl: String,
+        token: String,
+        listId: String,
+        exclude: Boolean,
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bodyJson = JSONObject().put("exclude", exclude).toString()
+            val req = authorizedBuilder(
+                "${baseUrl.trimEnd('/')}/api/client/v1/lists/${encodePath(listId)}/random-exclusion",
+                token,
+            ).put(bodyJson.toRequestBody(jsonMediaType)).build()
+            baseClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error(extractErrorMessage(body, "更新随机排除失败：HTTP ${resp.code}"))
+                JSONObject(body).optBoolean("random_excluded", exclude)
+            }
+        }
+    }
+
+    internal fun parseFolderNodeJson(obj: JSONObject, baseUrl: String): FolderNodePayload {
+        val coverRaw = obj.optString("cover").trim()
+        val coverUrl = if (coverRaw.isNotEmpty() && baseUrl.isNotBlank()) coverUrl(baseUrl, coverRaw) else null
+        val previewsArr = obj.optJSONArray("preview_covers")
+        val previews = buildList<String> {
+            if (previewsArr != null && baseUrl.isNotBlank()) {
+                for (i in 0 until previewsArr.length()) {
+                    val c = previewsArr.optString(i).trim()
+                    if (c.isNotEmpty()) add(coverUrl(baseUrl, c))
+                }
+            }
+        }
+        return FolderNodePayload(
+            id = obj.optString("id"),
+            parentId = obj.optString("parent_id"),
+            name = obj.optString("name"),
+            source = obj.optString("source"),
+            sourceName = obj.optString("source_name"),
+            relPath = obj.optString("rel_path"),
+            coverUrl = coverUrl,
+            previewCoverUrls = previews,
+            directTracks = obj.optInt("direct_tracks", 0),
+            totalTracks = obj.optInt("total_tracks", 0),
+            childCount = obj.optInt("child_count", 0),
+            addedMs = obj.optLong("added_ms", 0L),
+            randomExcluded = obj.optBoolean("random_excluded", false),
+            inheritedExcluded = obj.optBoolean("inherited_excluded", false),
+        )
+    }
+
+    internal fun parseFolderTreeJson(obj: JSONObject, baseUrl: String): FolderTreePayload {
+        val nodesArr = obj.optJSONArray("nodes")
+        val nodes = buildList {
+            if (nodesArr != null) {
+                for (i in 0 until nodesArr.length()) {
+                    val item = nodesArr.optJSONObject(i) ?: continue
+                    add(parseFolderNodeJson(item, baseUrl))
+                }
+            }
+        }
+        val missingArr = obj.optJSONArray("missing_sources")
+        val missing = buildList {
+            if (missingArr != null) {
+                for (i in 0 until missingArr.length()) {
+                    val s = missingArr.optString(i).trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        }
+        return FolderTreePayload(
+            enabled = obj.optBoolean("enabled", true),
+            available = obj.optBoolean("available", false),
+            rootId = obj.optString("root_id"),
+            multiSource = obj.optBoolean("multi_source", false),
+            nodes = nodes,
+            missingSources = missing,
+        )
+    }
+
+    internal fun parseFolderDetailJson(
+        obj: JSONObject,
+        baseUrl: String,
+        token: String,
+        qualityKey: String,
+    ): FolderDetailPayload {
+        val folder = parseFolderNodeJson(obj.optJSONObject("folder") ?: JSONObject(), baseUrl)
+        val bcArr = obj.optJSONArray("breadcrumbs")
+        val breadcrumbs = buildList {
+            if (bcArr != null) {
+                for (i in 0 until bcArr.length()) {
+                    val b = bcArr.optJSONObject(i) ?: continue
+                    add(FolderBreadcrumbPayload(b.optString("id"), b.optString("name")))
+                }
+            }
+        }
+        val childArr = obj.optJSONArray("children")
+        val children = buildList {
+            if (childArr != null) {
+                for (i in 0 until childArr.length()) {
+                    val c = childArr.optJSONObject(i) ?: continue
+                    add(parseFolderNodeJson(c, baseUrl))
+                }
+            }
+        }
+        val tracksArr = obj.optJSONArray("tracks")
+        val tracks = buildList {
+            if (tracksArr != null) {
+                for (i in 0 until tracksArr.length()) {
+                    val t = tracksArr.optJSONObject(i) ?: continue
+                    add(parseTrackObject(t, baseUrl, token, qualityKey))
+                }
+            }
+        }
+        val listenObj = obj.optJSONObject("listening")
+        val listening = FolderListeningPayload(
+            ordered = listenObj?.optBoolean("ordered", false) ?: false,
+            remember = listenObj?.optBoolean("remember", false) ?: false,
+            byTitle = listenObj?.optBoolean("by_title", false) ?: false,
+        )
+        val inheritedObj = obj.optJSONObject("inherited_random_excluded_from")
+        val inherited = inheritedObj?.let {
+            FolderBreadcrumbPayload(it.optString("id"), it.optString("name"))
+        }?.takeIf { it.id.isNotBlank() }
+        val resumeObj = obj.optJSONObject("resume")
+        val resume = resumeObj?.let {
+            FolderResumePayload(
+                ref = it.optString("ref"),
+                trackId = it.opt("track_id")?.toString()?.takeIf { v -> v != "0" && v != "null" }.orEmpty(),
+                title = it.optString("title"),
+                positionMs = it.optLong("position_ms", 0L),
+                index = it.optInt("index", 0),
+                recursive = it.optBoolean("recursive"),
+            )
+        }?.takeIf { it.title.isNotBlank() || it.trackId.isNotBlank() }
+        return FolderDetailPayload(
+            folder = folder,
+            breadcrumbs = breadcrumbs,
+            children = children,
+            tracks = tracks,
+            listId = obj.optString("list_id").ifBlank { "libfolder:${folder.id}" },
+            playbackId = obj.optString("playback_id"),
+            listening = listening,
+            randomExcluded = obj.optBoolean("random_excluded", false),
+            inheritedFrom = inherited,
+            resume = resume,
+        )
     }
 
     suspend fun getCharts(

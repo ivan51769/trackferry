@@ -122,15 +122,16 @@ func (s *Server) tvMetadata(refs []tv.Ref) []tvTrack {
 
 type tvCommandRequest struct {
 	tv.Command
-	Wait     bool    `json:"wait_for_confirmation"`
-	Source   string  `json:"source"`
-	SourceID string  `json:"source_id"`
-	Name     string  `json:"name"`
-	TrackID  int64   `json:"track_id"`
-	Ref      string  `json:"ref"` // the song of a list to begin with, when it is not in the library
-	Only     string  `json:"only"`
-	Order    string  `json:"order"`
-	Picks    []int64 `json:"track_ids"`
+	Wait      bool    `json:"wait_for_confirmation"`
+	Source    string  `json:"source"`
+	SourceID  string  `json:"source_id"`
+	Name      string  `json:"name"`
+	TrackID   int64   `json:"track_id"`
+	Ref       string  `json:"ref"` // the song of a list to begin with, when it is not in the library
+	FromStart bool    `json:"from_start"`
+	Only      string  `json:"only"`
+	Order     string  `json:"order"`
+	Picks     []int64 `json:"track_ids"`
 }
 
 func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
@@ -157,9 +158,11 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		drift := req.Source == "picks" && strings.TrimSpace(req.Name) == ""
 		c.Drift, c.List = &drift, list
-		key, rules := s.playlistScope(r, req.Source, req.SourceID)
-		if rules.Ordered {
+		key, rules := s.playlistScope(r, req.Source, req.SourceID, req.Only)
+		if rules.Ordered || req.Source == "folder" && req.FromStart {
 			c.Mode = "order"
+		} else if req.Source == "library_random" {
+			c.Mode = "shuffle"
 		}
 		if rules.Remember {
 			c.PlaylistID, c.SessionMS = key, time.Now().UnixMilli()
@@ -170,6 +173,8 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Index = -1
 		case at >= 0:
 			c.Index = at
+		case req.FromStart && req.Source == "folder":
+			c.Index, c.Position = 0, 0
 		case c.Position == 0 && c.Index == 0:
 			if idx, savedPos, ok := resumeStart(songs, s.resumeOf(r.Context(), key, rules, songs)); ok {
 				c.Index, c.Position = idx, savedPos

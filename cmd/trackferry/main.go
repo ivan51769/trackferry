@@ -291,6 +291,9 @@ func writable(dir string) error {
 	return errors.New("data directory is not writable: " + d.Error)
 }
 
+// settingDeployMusicDir is the music folder the deployment gave at the last start.
+const settingDeployMusicDir = "library.deploy_dir"
+
 func serve() error {
 	log := newLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -451,7 +454,26 @@ func serve() error {
 		return out
 	})
 	go engine.RecoverVolumes(ctx) // a crash mid-takeover must not leave a speaker muted
-	lib := library.New(cfg.MusicDir, st, log)
+	packaged := os.Getenv("TRACKFERRY_PACKAGED") != ""
+	musicDir := cfg.MusicDir
+	// The page's folder overrides the deployment's, until the deployment's changes:
+	// a path newly set in the fnOS app settings is what the user just chose.
+	if last, err := st.Setting(ctx, settingDeployMusicDir); err == nil && last != cfg.MusicDir {
+		if last != "" {
+			_ = st.SetSetting(ctx, library.SettingFolderDir, "")
+		}
+		_ = st.SetSetting(ctx, settingDeployMusicDir, cfg.MusicDir)
+	}
+	if savedDir, err := st.Setting(ctx, library.SettingFolderDir); err == nil {
+		if clean, verr := library.ValidateFolderDir(savedDir); verr == nil && clean != "" {
+			musicDir = clean
+		}
+	}
+	streams.SetMusicDir(musicDir)
+	lib := library.New(musicDir, st, log)
+	if err := lib.BindMusicRoot(ctx); err != nil {
+		return fmt.Errorf("绑定曲库目录: %w", err)
+	}
 	lib.SetFormatPrefs(library.LoadFormatPrefs(ctx, st))
 	lib.SetThumbs(filepath.Join(cfg.DataDir, "thumbs"), budget.Grew) // small covers of the music folder
 	fn, err := feiniu.NewManager(filepath.Join(private, "feiniu.json"))
@@ -471,8 +493,8 @@ func serve() error {
 		log.Warn("曲库　Emby 的登录记录读不出来，按没连接处理")
 	}
 	lib.Servers = []library.Server{library.Feiniu{FeiniuAPI: fn}, navidrome, jellyfin, emby}
-	// 飞牛应用包没有音乐文件夹；容器里只有真挂进来的 /music 才算。
-	lib.FolderBlock = library.FolderCheck(cfg.MusicDir, os.Getenv("TRACKFERRY_PACKAGED") != "")
+	// 容器里校验 /music 是否真挂载；飞牛应用包只要在应用设置或网页设置里配置了有效目录即全面开放。
+	lib.FolderBlock = library.FolderCheckFunc(lib.Dir, packaged)
 	for _, srv := range lib.Servers {
 		streams.RemotePrefixes = append(streams.RemotePrefixes, srv.Prefix())
 	}
@@ -583,9 +605,13 @@ func serve() error {
 	acq := acquire.New("", st, lib, sources, servers, log)
 	// 下载存到哪：优先识别应用设置里配置的缓存目录（含飞牛软链）或 Docker 已有挂载；没挂载的不列出来。
 	cacheRoot, cacheLabel, cacheSays := acquireCachePlace(cfg.DataDir)
+	musicReadOnlyFix := "compose.yaml 里这一行挂载末尾是 :ro（只读），去掉 :ro 后重新启动；写进去的文件属主跟 PUID / PGID 走"
+	if packaged {
+		musicReadOnlyFix = "飞牛「应用设置 → 授权目录」里这个目录现在是只读，改成读写后重启应用即可写入"
+	}
 	acq.Places = []acquire.Place{
-		{ID: "music", Label: "音乐文件夹", Root: cfg.MusicDir, Says: "挂成曲库的音乐文件夹，存进去的歌 TrackFerry 自己的曲库也能扫到", Default: true,
-			ReadOnlyFix: "compose.yaml 里这一行挂载末尾是 :ro（只读），去掉 :ro 后重新启动；写进去的文件属主跟 PUID / PGID 走"},
+		{ID: "music", Label: "音乐文件夹", CurrentRoot: lib.Dir, Says: "挂成曲库的音乐文件夹，存进去的歌 TrackFerry 自己的曲库也能扫到", Default: true,
+			ReadOnlyFix: musicReadOnlyFix},
 		{ID: "cache", Label: cacheLabel, Root: cacheRoot, Says: cacheSays, Make: true},
 		{ID: "data", Label: "数据目录", Root: filepath.Join(cfg.DataDir, "downloads"), Says: "data/downloads，和数据库在同一块盘；要让曲库服务器扫到，得把这个文件夹也加进它的媒体库", Make: true},
 	}
@@ -674,8 +700,8 @@ func serve() error {
 			return false
 		},
 		Allowed: func(id string) bool {
-			name := speakerName(id)
-			return name != "" && cfg.TakeoverAllowed(name)
+			d, err := st.Device(context.Background(), id)
+			return err == nil && cfg.TakeoverAllowed(d.Alias, d.Name)
 		},
 		Online: func(ctx context.Context, key string) (*routing.Route, error) {
 			if router.Online == nil {
@@ -835,6 +861,7 @@ func serve() error {
 	if err != nil {
 		log.Warn("AI 问答　私有配置无法读取")
 	} else {
+		voiceAI.Store = st
 		voiceAI.Idle = engine.WhileIdle
 		voiceAI.InterruptVoice = engine.InterruptVoice
 		engine.BeforeStart = voiceAI.Stop

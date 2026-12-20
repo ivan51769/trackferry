@@ -28,12 +28,14 @@ import { sourceDisplayName, sourceTooltip } from '../route';
 import { useServersSaid } from '../servers-said';
 import { localPlayer } from '../experience';
 import { QueueButton, RandomButton } from '../local-player/PlayerTools';
+import { FoldersPage } from './Folders';
 
 type Nav = (p: Place, from?: Element | null) => void;
 
 export function Library({ place, devices, navigate }: { place: Place; devices: Device[]; navigate: Nav }) {
   if (place.kind === 'missing' && !localPlayer()) return <MissingPage navigate={navigate} />;
   const props = { devices, navigate };
+  if (place.kind === 'folders' || place.kind === 'folder') return <FoldersPage folderId={place.kind === 'folder' ? place.id : undefined} {...props} />;
   if (place.kind === 'artists' || place.kind === 'albums' || place.kind === 'tracks') return <Catalog kind={place.kind} place={place} {...props} />;
   return <>
     {(!localPlayer() || place.kind) && <div className="library-output">{localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />}</div>}
@@ -108,7 +110,7 @@ function Wall({ albums, navigate }: { albums: Album[]; navigate: Nav }) {
   );
 }
 
-function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, by, navigate }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; by?: string; navigate: Nav }) {
+export function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, by, navigate }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; by?: string; navigate: Nav }) {
   const on = useOnNow(devices);
   return (
     <ol className={`tracks ${paged ? 'paged' : ''}`}>
@@ -245,7 +247,7 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
   );
 }
 
-function Filter({ q, setQ, label }: { q: string; setQ: (q: string) => void; label: string }) {
+export function Filter({ q, setQ, label }: { q: string; setQ: (q: string) => void; label: string }) {
   return <label className="filter"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={label} aria-label={label} autoComplete="off" /></label>;
 }
 
@@ -484,6 +486,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const [drawing, setDrawing] = useState(false);
   useEffect(() => { keepNext = false; }, []);
   const [lib, setLib] = useState<LibraryStatus | null>(keptLib);
+  const [foldersReady, setFoldersReady] = useState(false);
   const [fn, setFn] = useState<FeiniuInfo | null>(localPlayer() ? null : keptFn);
   const [error, setError] = useState<string | null>(null);
   const lead = shelf?.newest?.find((a) => a.cover) ?? shelf?.wall?.[0];
@@ -503,6 +506,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
         ]);
         if (!on) return;
         setLib(keptLib = l.library);
+        setFoldersReady(!!l.folders_enabled && !!l.folders_available);
         setFn(keptFn = f);
         if (!l.library.running) {
           const s = await api.shelf();
@@ -565,6 +569,19 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
           <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           <span>歌名、歌手、专辑</span>
         </a>
+        {foldersReady && (
+          <nav className="lib-shortcuts" aria-label="曲库浏览方式">
+            <a className="lib-shortcut glass" href={href({ page: 'library', kind: 'folders' })} onClick={(e) => { e.preventDefault(); navigate({ page: 'library', kind: 'folders' }); }}>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2.5 5.8A1.8 1.8 0 0 1 4.3 4h3.6l1.8 2H15.7a1.8 1.8 0 0 1 1.8 1.8v6.9a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V5.8z" />
+              </svg>
+              <span>按文件夹浏览</span>
+              <svg className="lib-shortcut-arrow" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 2.8 9.2 7 5 11.2" />
+              </svg>
+            </a>
+          </nav>
+        )}
       </header>
       {error && <Notice tone="error" title={error} />}
       {!localPlayer() && fn?.feiniu.expired ? (

@@ -5,6 +5,7 @@ import { ADMIN_SETTING_GROUPS, visibleSettingGroups } from '../permissions';
 import { Notice } from '../components/Notice';
 import { FeiniuCard } from '../components/Feiniu';
 import { FolderCard } from '../components/Folder';
+import { FoldersSettingCard } from '../components/FoldersSettingCard';
 import { LibraryOrderCard } from '../components/LibraryOrder';
 import { ListsSettings } from '../components/ListsSettings';
 import { LibraryServerCard } from '../components/LibraryServer';
@@ -124,7 +125,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
   const folded = reported && anyOn ? libKeys.filter((k) => libs[k] === 'off') : [];
   const isFolded = (k: string) => folded.some((key) => key === k);
   const hide = (k: string) => k === 'order' ? libs.order === 'off' : isFolded(k) && !more;
-  const libraryItems = [...libKeys.filter((k) => !isFolded(k)), 'lists', 'more', ...folded, 'order'] as const;
+  const libraryItems = [...libKeys.filter((k) => !isFolded(k)), 'lists', 'foldersView', 'more', ...folded, 'order'] as const;
   const libraryCards = {
     feiniu: <FeiniuCard onLight={feiniuLight} />,
     navidrome: <LibraryServerCard kind="navidrome" onLight={navidromeLight} />,
@@ -133,6 +134,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
     folder: <FolderCard onLight={folderLight} />,
     order: <LibraryOrderCard onLight={orderLight} />,
     lists: <ListsSettings />,
+    foldersView: <FoldersSettingCard />,
   };
   const mine: Light = !account.linked ? 'warn' : account.relink_required ? 'bad' : 'ok';
   const [at, setAt] = useState<Part>(canSettings ? 'feiniu' : session?.experience?.can_change_mode ? 'experience' : 'quality');

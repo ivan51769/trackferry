@@ -31,7 +31,7 @@ func (l *Library) Lyrics(trackPath string) (string, error) {
 	if formats[ext] == "" {
 		return "", nil
 	}
-	text, err = audio.Lyrics(filepath.Join(l.dir, rel), ext)
+	text, err = audio.Lyrics(filepath.Join(l.Dir(), rel), ext)
 	if err != nil || len(text) > maxLyricBytes {
 		return "", nil // a song that cannot be read simply has no lyrics
 	}
@@ -43,7 +43,7 @@ func (l *Library) SidecarLyrics(trackPath string) (string, error) {
 	if !filepath.IsLocal(rel) || filepath.Ext(rel) == "" {
 		return "", nil
 	}
-	root, err := os.OpenRoot(l.dir)
+	root, err := os.OpenRoot(l.Dir())
 	if err != nil {
 		return "", err
 	}

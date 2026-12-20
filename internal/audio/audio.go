@@ -23,6 +23,7 @@ import (
 type Meta struct {
 	Title, Artist, Album string
 	AlbumArtist          string
+	TrackNo, DiscNo      int
 	Duration             time.Duration
 	SampleRate, Bits     int
 	Picture              bool // the file carries a cover of its own
@@ -183,6 +184,14 @@ func vorbis(b []byte, m *Meta) {
 			if m.AlbumArtist == "" {
 				m.AlbumArtist = v
 			}
+		case "TRACKNUMBER":
+			if m.TrackNo == 0 {
+				m.TrackNo = parseSlashInt(v)
+			}
+		case "DISCNUMBER":
+			if m.DiscNo == 0 {
+				m.DiscNo = parseSlashInt(v)
+			}
 		}
 	}
 	if len(artists) > 0 {
@@ -246,6 +255,14 @@ func id3v2(ver, flags byte, b []byte, m *Meta) {
 			m.Album = id3text(body)
 		case "TPE2", "TP2":
 			m.AlbumArtist = id3text(body)
+		case "TRCK", "TRK":
+			if m.TrackNo == 0 {
+				m.TrackNo = parseSlashInt(id3text(body))
+			}
+		case "TPOS", "TPA":
+			if m.DiscNo == 0 {
+				m.DiscNo = parseSlashInt(id3text(body))
+			}
 		case "APIC", "PIC":
 			m.Picture = true
 		}
@@ -510,6 +527,19 @@ func mp4Walk(f io.ReadSeeker, off, n int64, m *Meta, depth int) error {
 			}
 		case "covr":
 			m.Picture = true
+		case "trkn", "disk":
+			b, err := readAt(f, off, n, 256)
+			if err != nil || len(b) < 20 || string(b[4:8]) != "data" {
+				return nil
+			}
+			v := int(binary.BigEndian.Uint16(b[18:20]))
+			if v > 0 {
+				if kind == "trkn" {
+					m.TrackNo = v
+				} else {
+					m.DiscNo = v
+				}
+			}
 		case "\xa9nam", "\xa9ART", "\xa9alb", "aART":
 			b, err := readAt(f, off, n, 64<<10)
 			if err != nil || len(b) < 16 || string(b[4:8]) != "data" {
@@ -611,4 +641,16 @@ func FromName(rel string) (title, artist string) {
 		}
 	}
 	return strings.TrimSpace(base), ""
+}
+
+func parseSlashInt(s string) int {
+	s = strings.TrimSpace(s)
+	if head, _, ok := strings.Cut(s, "/"); ok {
+		s = strings.TrimSpace(head)
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }

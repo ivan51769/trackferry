@@ -280,7 +280,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         string? sourcePlaylistId = null,
         TimeSpan? startPosition = null,
         CancellationToken ct = default,
-        bool ordered = false)
+        bool ordered = false,
+        bool shuffled = false)
     {
         if (tracks.Count == 0) return;
 
@@ -301,10 +302,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
             _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
-            // 列表设了按顺序放一次：和网页、音箱一样换成顺序播放，放完就停
+            // 列表设了按顺序放一次：和网页、音箱一样换成顺序播放，放完就停；随机起播则切出单曲循环
             if (ordered) PlaybackMode = PlaybackMode.Sequential;
+            else if (shuffled) PlaybackMode = PlaybackMode.Shuffle;
             // 随机模式下开一张列表：点的这首先放，其余真打乱
-            if (PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) ArrangeLocal(shuffle: true);
+            if (!shuffled && PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) ArrangeLocal(shuffle: true);
             NotifyQueueChanged();
         }).ConfigureAwait(false);
 

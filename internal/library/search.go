@@ -12,23 +12,30 @@ import (
 
 // index is immutable once built.
 type index struct {
-	rows          []store.TrackRow
-	stored        map[int]store.TrackRow // rows as saved, where the index reads them otherwise
-	loose         map[string][]int       // songs titled "A - B" whose singer nobody names, under both halves
-	byTitle       map[string][]int       // normalised full and plain titles
-	byArtist      map[string][]int
-	byArtistHan   map[string][]int // 高信任中文简称索引（如 "邓紫棋" → G.E.M.邓紫棋），不影响歌手页分组
-	hanClash      map[string]bool  // 中文简称分属几位歌手（"小鱼" → DJ小鱼、MC小鱼）：只说简称时不替人挑
-	byArtistLatin map[string][]int // 低信任拉丁简称索引（如 "gem"、"eric"），仅在受限场景兜底
-	byPath        map[string]int
-	byID          map[int64]int
-	hay           []string // normalised title, artist and album, for Find
-	albums        []Album  // newest first
-	artists       []Artist // most songs first
-	catalog       func() catalog
-	tracks        func() trackOrder
-	covers        map[string]bool            // local cover IDs some song uses
-	twins         map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
+	listRoot             string
+	version              int64 // published together with rows, in ascending ID order
+	rows                 []store.TrackRow
+	stored               map[int]store.TrackRow // rows as saved, where the index reads them otherwise
+	loose                map[string][]int       // songs titled "A - B" whose singer nobody names, under both halves
+	byTitle              map[string][]int       // normalised full and plain titles
+	byArtist             map[string][]int
+	byArtistHan          map[string][]int // 高信任中文简称索引（如 "邓紫棋" → G.E.M.邓紫棋），不影响歌手页分组
+	hanClash             map[string]bool  // 中文简称分属几位歌手（"小鱼" → DJ小鱼、MC小鱼）：只说简称时不替人挑
+	byArtistLatin        map[string][]int // 低信任拉丁简称索引（如 "gem"、"eric"），仅在受限场景兜底
+	byPath               map[string]int
+	byID                 map[int64]int
+	hay                  []string // normalised title, artist and album, for Find
+	albums               []Album  // newest first
+	artists              []Artist // most songs first
+	catalog              func() catalog
+	tracks               func() trackOrder
+	folders              func() *folderTree
+	foldersAvailable     bool
+	missingFolderSources []string
+	folderPaths          map[string]string
+	folderSource         func(store.TrackRow) string
+	covers               map[string]bool            // local cover IDs some song uses
+	twins                map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
 }
 
 func newIndex(rows []store.TrackRow) *index {
@@ -117,6 +124,23 @@ func newIndex(rows []store.TrackRow) *index {
 	x.group()
 	x.catalog = catalogFor(x.albums, x.artists, rows, x.byArtist)
 	x.tracks = trackOrderFor(x.rows)
+	x.withFolders(nil, defaultSourceOf)
+	return x
+}
+
+func (x *index) withFolders(sources []FolderSourceInfo, sourceOf func(store.TrackRow) string) *index {
+	x.folderSource = sourceOf
+	hasPath := func(t store.TrackRow) bool { return sourceOf(t) != "" && x.folderPath(t) != "" }
+	x.foldersAvailable = slices.ContainsFunc(x.rows, hasPath)
+	if !x.foldersAvailable {
+		for _, twins := range x.twins {
+			if slices.ContainsFunc(twins, hasPath) {
+				x.foldersAvailable = true
+				break
+			}
+		}
+	}
+	x.folders = folderTreeFor(x, sources, sourceOf)
 	return x
 }
 

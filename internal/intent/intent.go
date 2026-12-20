@@ -5,6 +5,7 @@
 package intent
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -63,7 +64,8 @@ func IsAlarmDismiss(text string) bool {
 
 // Request verbs, longest first so "给我放" wins over "放".
 var verbs = []string{
-	"随便放", "随便来", "随机播放", "我想听一下", "我想听", "我要听", "给我放", "帮我放", "给我播放", "帮我播放", "给我唱", "我想听听",
+	"给我随机播放", "我要随机播放", "给我随机放", "我想随机听", "随便放", "随便来", "随机播放", "随机听听", "随机放", "随机来", "随机听",
+	"我想听一下", "我想听", "我要听", "给我放", "帮我放", "给我播放", "帮我播放", "给我唱", "我想听听",
 	"播放一下", "播放", "放一下", "来一个", "来一首", "来首", "来点", "想听", "唱一首", "唱首", "点一首", "放",
 }
 
@@ -79,7 +81,19 @@ var nonMusic = []string{
 // Generic "some music" bodies.
 var generic = map[string]bool{
 	"": true, "歌": true, "音乐": true, "歌曲": true, "首歌": true, "一首歌": true, "好听的": true, "好听的歌": true,
-	"随便": true, "随机": true, "随便一首": true, "随机一首": true, "随便放": true, "流行歌": true, "流行音乐": true, "我的歌": true,
+	"随便": true, "随机": true, "随便一首": true, "随机一首": true, "随便放": true, "随机的歌": true, "随便的歌": true,
+	"随机的音乐": true, "随便的音乐": true, "流行歌": true, "流行音乐": true, "我的歌": true,
+}
+
+// localRandomRe 识别“本地音乐”“本地里的歌”“曲库里的歌”“飞牛音乐”等泛指本地曲库随机播放的说法。
+var localRandomRe = regexp.MustCompile(`^(?:我的?)?(?:本地曲库|本地|曲库|歌库|飞牛音乐|飞牛)(?:里面|里|中)?(?:的)?(?:随机|随便|所有|全部)?(?:的)?(?:音乐|歌曲|歌|曲库)?$`)
+
+func isGenericRandom(body string) bool {
+	if generic[body] {
+		return true
+	}
+	tight := strings.ReplaceAll(body, " ", "")
+	return tight != "" && localRandomRe.MatchString(tight)
 }
 
 // Parse classifies one recognised utterance.
@@ -110,7 +124,7 @@ func Parse(query string) Intent {
 		}
 	}
 	body = trimAffixes(body)
-	if generic[body] {
+	if isGenericRandom(body) {
 		return Intent{Kind: KindRandom}
 	}
 	// "周杰伦的歌" / "周杰伦的音乐": the artist only.

@@ -368,6 +368,23 @@ components:
           type: integer
         disc_no:
           type: integer
+        source_kind:
+          type: string
+          description: 曲目所属主曲库来源（files/feiniu/navidrome/jellyfin/emby）
+        folder_rel:
+          type: string
+          description: 剥离宿主机公共前缀后的脱敏相对目录路径与文件名，供客户端离线构建文件夹树
+        alt_folders:
+          type: array
+          description: 多来源孪生副本的脱敏相对路径列表（仅多来源共存时返回）
+          items:
+            type: object
+            required: [source_kind, folder_rel]
+            properties:
+              source_kind:
+                type: string
+              folder_rel:
+                type: string
 
     AlbumSummary:
       type: object
@@ -1602,6 +1619,112 @@ paths:
       responses:
         '200':
           description: 进度已记录
+
+  /api/client/v1/lists/{id}/listening:
+    put:
+      summary: 更新歌单、专辑或文件夹的顺序与进度规则
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ordered:
+                  type: boolean
+                remember:
+                  type: boolean
+                by_title:
+                  type: boolean
+      responses:
+        '200':
+          description: 规则已保存
+
+  /api/client/v1/lists/{id}/random-exclusion:
+    put:
+      summary: 设置歌单、专辑或文件夹是否不参与音乐随机（文件夹自动向下继承）
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exclude]
+              properties:
+                exclude:
+                  type: boolean
+      responses:
+        '200':
+          description: 设置已保存
+
+  /api/client/v1/folders/tree:
+    get:
+      summary: 获取脱敏后的曲库目录树或入口状态
+      tags: [Library]
+      parameters:
+        - name: summary
+          in: query
+          description: 传 1 时只返回 enabled、available 和 missing_sources，省去目录节点
+          schema:
+            type: integer
+            enum: [1]
+      security:
+        - DeviceBearer: []
+      responses:
+        '200':
+          description: 目录树节点与启用状态
+
+  /api/client/v1/folders/{id}:
+    get:
+      summary: 获取指定文件夹详情、面包屑、子目录、直属曲目与顺序进度规则
+      tags: [Library]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: only
+          in: query
+          description: 省略时返回浏览详情和最近会话。direct 和 recursive 分别只返回本层或含子目录的队列与对应断点。playback_id 用于上报进度，list_id 用于规则。按 resume.track_id 定位。
+          schema:
+            type: string
+            enum: [direct, recursive]
+        - name: child_sort
+          in: query
+          schema:
+            type: string
+            enum: [name, added, tracks]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [source, title, added]
+      responses:
+        '200':
+          description: 文件夹详情或所选范围的播放队列
+        '400':
+          description: 范围无效或所选播放队列超过 20000 首
 
   /api/client/v1/charts:
     get:

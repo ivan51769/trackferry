@@ -139,7 +139,7 @@ internal suspend fun playRandomLibraryTracks(app: TrackFerryApp) {
     val config = app.serverConfig.value
     if (config.isSandboxMode) {
         val tracks = app.repository.library.value.tracks.shuffled()
-        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks)
+        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks, shuffled = true)
         else app.playbackStore.setErrorMessage("曲库里还没有歌")
         return
     }
@@ -151,7 +151,7 @@ internal suspend fun playRandomLibraryTracks(app: TrackFerryApp) {
     )
     if (config == app.serverConfig.value && app.currentMe.value.isLocalPlayer) {
         val tracks = result.getOrNull()?.second.orEmpty()
-        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks)
+        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks, shuffled = true)
         else app.playbackStore.setErrorMessage(if (result.isFailure) "暂时连不上服务器" else "曲库里还没有歌")
     }
 }

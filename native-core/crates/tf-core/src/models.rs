@@ -189,6 +189,8 @@ pub struct PingCapabilities {
     pub library_sync: bool,
     #[serde(default)]
     pub handoff: bool,
+    #[serde(default)]
+    pub folders: bool,
 }
 
 /// `/api/client/v1/ping` 返回信息。
@@ -446,6 +448,80 @@ pub struct Track {
     pub size: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub media_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder_rel: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alt_folders: Vec<TrackFolderRef>,
+}
+
+/// 面向客户端的脱敏曲目逻辑路径（不含宿主机绝对路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TrackFolderRef {
+    #[serde(default)]
+    pub source_kind: String,
+    #[serde(default)]
+    pub folder_rel: String,
+}
+
+/// 目录树节点摘要（与 Go 后端 `library.FolderNode` 字段一一对应）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FolderNode {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rel_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_covers: Vec<String>,
+    #[serde(default)]
+    pub direct_tracks: usize,
+    #[serde(default)]
+    pub total_tracks: usize,
+    #[serde(default)]
+    pub child_count: usize,
+    #[serde(default)]
+    pub added_ms: i64,
+    #[serde(default)]
+    pub random_excluded: bool,
+    #[serde(default)]
+    pub inherited_excluded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FolderBreadcrumb {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FolderTreeView {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub root_id: String,
+    #[serde(default)]
+    pub multi_source: bool,
+    #[serde(default)]
+    pub nodes: Vec<FolderNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FolderDetailView {
+    pub folder: FolderNode,
+    #[serde(default)]
+    pub breadcrumbs: Vec<FolderBreadcrumb>,
+    #[serde(default)]
+    pub children: Vec<FolderNode>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
 }
 
 impl Track {

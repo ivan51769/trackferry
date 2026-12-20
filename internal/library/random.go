@@ -1,25 +1,91 @@
 package library
 
-import "context"
+import (
+	"context"
+	"maps"
+	"strings"
+)
 
-// SetRandomExcluded supplies the paths of tracks in playlists exempted from automatic music.
-// The index resolves alternate copies of those paths to the same recording.
+// ScopedFolderID isolates local rules. The public ID stays compatible with
+// existing clients and with the offline folder tree.
+func ScopedFolderID(id, root string) string {
+	if root != "" && (strings.HasPrefix(id, "fld:files:") || id == FolderRootAll) {
+		return id + "@" + root
+	}
+	return id
+}
+
+func ActiveFolderID(stored, root string) (string, bool) {
+	id, _, _ := strings.Cut(stored, "@")
+	return id, ScopedFolderID(id, root) == stored
+}
+
+func (l *Library) SetRandomRules(paths map[string]bool, folders map[string][]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.randomExcluded, l.randomExcludedFolders = paths, folders
+	l.randomRevision++
+	l.randomCache.index = nil
+}
 func (l *Library) SetRandomExcluded(paths map[string]bool) {
 	l.mu.Lock()
-	l.randomExcluded = paths
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	l.randomExcluded = maps.Clone(paths)
+	l.randomRevision++
+	l.randomCache.index = nil
+}
+func (l *Library) SetRandomExcludedFolders(ids map[string]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.randomExcludedFolders = make(map[string][]string, len(ids))
+	for id, on := range ids {
+		if on {
+			l.randomExcludedFolders[ScopedFolderID(id, l.idx.listRoot)] = nil
+		}
+	}
+	l.randomRevision++
+	l.randomCache.index = nil
 }
 
 func (l *Library) randomBlocked(x *index) map[int]bool {
 	l.mu.RLock()
-	paths := l.randomExcluded
+	rev := l.randomRevision
+	if l.randomCache.index == x && l.randomCache.revision == rev {
+		out := l.randomCache.blocked
+		l.mu.RUnlock()
+		return out
+	}
+	paths, folders := l.randomExcluded, l.randomExcludedFolders
 	l.mu.RUnlock()
 	out := make(map[int]bool, len(paths))
-	for path := range paths {
-		if i, ok := x.byPath[path]; ok {
+	block := func(path string) {
+		if i, ok := x.listIndex(path); ok {
 			out[i] = true
 		}
 	}
+	for p := range paths {
+		block(p)
+	}
+	for key, refs := range folders {
+		id, active := ActiveFolderID(key, x.listRoot)
+		if !active {
+			continue
+		}
+		if n := x.folderTree().nodes[id]; n != nil {
+			for _, idx := range n.allRowIdx {
+				out[idx] = true
+			}
+		} else {
+			for _, p := range refs {
+				block(p)
+			}
+		}
+	}
+	l.mu.Lock()
+	if l.idx == x && l.randomRevision == rev {
+		l.randomCache.index, l.randomCache.revision, l.randomCache.blocked = x, rev, out
+	}
+	l.mu.Unlock()
 	return out
 }
 

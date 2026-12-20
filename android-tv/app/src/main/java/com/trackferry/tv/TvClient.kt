@@ -61,13 +61,51 @@ internal data class NasTrack(val id: Long, val title: String, val artist: String
                              val cover: String = "", val online: String = "", val source: String = "", val restricted: Boolean = false, val note: String = "", val dead: String = "",
                              val origin: String = "", val byName: Boolean = false)
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
-                                   val resumeIndex: Int = -1, val resumePosition: Long = 0)
+                                   val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false)
 /** 全部歌曲的一页，与网页同一份服务端分页。 */
 internal data class TrackCatalog(val items: List<NasTrack>, val page: Int, val pages: Int, val total: Int)
 internal data class SearchResults(val tracks: List<NasTrack>, val unavailable: List<String> = emptyList())
 internal data class Collection(val title: String, val source: String, val id: String = "", val name: String = "", val artist: String = "", val cover: String = "", val count: Int = 0,
                                  val local: Boolean = false, val readOnly: Boolean = false)
-internal data class Shelf(val picks: List<NasTrack>, val collections: List<Collection>)
+internal data class Shelf(
+    val picks: List<NasTrack>,
+    val collections: List<Collection>,
+    val foldersEnabled: Boolean = false,
+    val foldersAvailable: Boolean = false,
+)
+
+internal data class TvFolderNode(
+    val id: String,
+    val parentId: String = "",
+    val name: String,
+    val source: String = "",
+    val sourceName: String = "",
+    val cover: String = "",
+    val previewCovers: List<String> = emptyList(),
+    val directTracks: Int = 0,
+    val totalTracks: Int = 0,
+    val childCount: Int = 0,
+    val randomExcluded: Boolean = false,
+    val inheritedExcluded: Boolean = false,
+)
+
+internal data class TvFolderBreadcrumb(val id: String, val name: String)
+
+internal data class TvFolderDetail(
+    val folder: TvFolderNode,
+    val breadcrumbs: List<TvFolderBreadcrumb>,
+    val children: List<TvFolderNode>,
+    val tracks: List<NasTrack>,
+    val ordered: Boolean = false,
+    val remember: Boolean = false,
+    val randomExcluded: Boolean = false,
+    val inheritedFromName: String = "",
+    val resumeIndex: Int = -1,
+    val resumeTitle: String = "",
+    val resumePositionMs: Long = 0L,
+    val resumeRecursive: Boolean = false,
+    val resumeTrackId: Long = 0L,
+)
 /** 在线搜到的一张专辑或一位歌手：和网页一样当只读歌单打开、放，编号是「album:酷我:1287」这样的。 */
 internal data class OnlineShelf(val kind: String, val id: String, val source: String, val name: String, val artist: String,
                                 val cover: String, val songs: Int, val albums: Int, val released: Long, val origin: String = "") {
@@ -225,6 +263,9 @@ internal object TvClient {
         json(http, Request.Builder().url(address.newBuilder().addPathSegments("$API/$path").build())
             .post(request.toString().toRequestBody("application/json".toMediaType())).build())
 
+    internal fun folderUrl(address: HttpUrl, id: String) =
+        address.newBuilder().addPathSegments("$API/folders").addPathSegment(id.ifBlank { "root" })
+
     internal fun get(http: OkHttpClient, address: HttpUrl, path: String, token: String?, query: List<Pair<String, String>> = emptyList()): JSONObject {
         val url = address.newBuilder().addPathSegments("$API/$path")
         for ((k, v) in query) url.addQueryParameter(k, v)
@@ -259,7 +300,67 @@ internal class NasConnection(val link: TvLink) {
         val playlists = try { playlists() }
         catch (e: TvHttpError) { if (e.status == 502) emptyList() else throw e }
         lists += playlists
-        return Shelf(result.optJSONArray("picks").tracks(), lists)
+        return Shelf(
+            result.optJSONArray("picks").tracks(),
+            lists,
+            foldersEnabled = result.optBoolean("folders_enabled", false),
+            foldersAvailable = result.optBoolean("folders_available", false),
+        )
+    }
+
+    private fun parseFolderNode(o: JSONObject): TvFolderNode {
+        val previews = mutableListOf<String>()
+        val arr = o.optJSONArray("preview_covers")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) previews += v
+            }
+        }
+        return TvFolderNode(
+            id = o.optString("id"),
+            parentId = o.optString("parent_id"),
+            name = o.optString("name"),
+            source = o.optString("source"),
+            sourceName = o.optString("source_name"),
+            cover = o.optString("cover"),
+            previewCovers = previews,
+            directTracks = o.optInt("direct_tracks"),
+            totalTracks = o.optInt("total_tracks"),
+            childCount = o.optInt("child_count"),
+            randomExcluded = o.optBoolean("random_excluded"),
+            inheritedExcluded = o.optBoolean("inherited_excluded"),
+        )
+    }
+
+    fun folderDetail(id: String = "", childSort: String = "name", sort: String = ""): TvFolderDetail {
+        val url = TvClient.folderUrl(link.server.address, id)
+        if (childSort.isNotBlank()) url.addQueryParameter("child_sort", childSort)
+        if (sort.isNotBlank()) url.addQueryParameter("sort", sort)
+        val r = TvClient.json(http, Request.Builder().url(url.build())
+            .header("Authorization", "Bearer ${link.token}").build())
+        val folder = parseFolderNode(r.optJSONObject("folder") ?: JSONObject())
+        val breadcrumbs = r.optJSONArray("breadcrumbs").objects().map { TvFolderBreadcrumb(it.optString("id"), it.optString("name")) }
+        val children = r.optJSONArray("children").objects().map(::parseFolderNode)
+        val tracks = r.optJSONArray("tracks").tracks()
+        val rules = r.optJSONObject("listening")
+        val inherited = r.optJSONObject("inherited_random_excluded_from")?.optString("name").orEmpty()
+        val resume = r.optJSONObject("resume")
+        return TvFolderDetail(
+            folder = folder,
+            breadcrumbs = breadcrumbs,
+            children = children,
+            tracks = tracks,
+            ordered = rules?.optBoolean("ordered") == true,
+            remember = rules?.optBoolean("remember") == true,
+            randomExcluded = r.optBoolean("random_excluded"),
+            inheritedFromName = inherited,
+            resumeIndex = resume?.optInt("index", -1) ?: -1,
+            resumeTitle = resume?.optString("title").orEmpty(),
+            resumePositionMs = resume?.optLong("position_ms", 0L) ?: 0L,
+            resumeRecursive = resume?.optBoolean("recursive") == true,
+            resumeTrackId = resume?.optLong("track_id") ?: 0L,
+        )
     }
     fun search(q: String, online: Boolean = false): SearchResults {
         if (!online) return SearchResults(get("search", "q" to q).optJSONArray("tracks").tracks())
@@ -360,16 +461,20 @@ internal class NasConnection(val link: TvLink) {
     fun resolve(refs: JSONArray) = post("resolve",JSONObject().put("items",refs)).optJSONArray("tracks").tracks()
     fun pending(id: String) = get("pending", "command" to id).optBoolean("pending")
     fun queue(item: Collection) = listeningQueue(item).tracks
-    fun listeningQueue(item: Collection): ListeningQueue {
-        val data = get("queue", "source" to item.source, "id" to item.id, "name" to item.name)
+    fun listeningQueue(item: Collection, only: String = ""): ListeningQueue {
+        val params = mutableListOf("source" to item.source, "id" to item.id, "name" to item.name)
+        if (only.isNotBlank()) params += "only" to only
+        val data = TvClient.get(http, link.server.address, "queue", link.token, params)
         val tracks = data.optJSONArray("tracks").tracks()
         val rules = data.optJSONObject("listening")
         val resume = data.optJSONObject("resume")
         val selected = resume?.let { saved -> tracks.indexOfFirst { track ->
             if (track.id > 0) track.id == saved.optLong("track_id") else track.online == saved.optString("online")
         } } ?: -1
+        val ordered = rules?.optBoolean("ordered") == true
         return ListeningQueue(tracks, data.optString("playlist_id").takeIf { rules?.optBoolean("remember") == true }.orEmpty(),
-            data.optString("name"), rules?.optBoolean("ordered") == true, selected, resume?.optLong("position_ms") ?: 0)
+            data.optString("name"), ordered, selected, resume?.optLong("position_ms") ?: 0,
+            shuffled = item.source == "library_random" && !ordered)
     }
     /** Songs to go on with after one put on alone, as the browser does. */
     fun drift() = get("queue", "source" to "random").optJSONArray("tracks").tracks()

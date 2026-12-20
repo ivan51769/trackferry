@@ -76,6 +76,8 @@ func (d *Dispatcher) goesOn(req *Request, rt *routing.Route, web bool) {
 		q := &queue{dev: dev, hardware: hardware, list: rt.List, ids: ids, order: rt.Order(), playlistID: rt.PlaylistID, sessionMS: time.Now().UnixMilli(), web: web}
 		if rt.Ordered {
 			q.mode = ModeOrder
+		} else if rt.Shuffled {
+			q.mode = ModeShuffle
 		}
 		for id, o := range rt.Outside() {
 			if q.outside == nil {
@@ -83,8 +85,10 @@ func (d *Dispatcher) goesOn(req *Request, rt *routing.Route, web bool) {
 			}
 			q.outside[id] = Item{Online: o.Key, Title: o.Title, Artist: o.Artist}
 		}
-		if at := slices.Index(q.order, ids[0]); at >= 0 && (rt.Ordered || d.PlayMode(context.Background(), dev) == ModeLoop) {
-			q.ids, q.pos = slices.Clone(q.order), at
+		if !rt.Shuffled {
+			if at := slices.Index(q.order, ids[0]); at >= 0 && (rt.Ordered || d.PlayMode(context.Background(), dev) == ModeLoop) {
+				q.ids, q.pos = slices.Clone(q.order), at
+			}
 		}
 		req.Progress = d.progressOf(q, rt)
 		req.Ended = d.follow(q)

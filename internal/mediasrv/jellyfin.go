@@ -441,7 +441,7 @@ func (j *Jellyfin) row(it item) library.Row {
 	t := store.TrackRow{Path: j.prefix + it.ID, GUID: it.ID, Root: j.root(), Size: size, Title: strings.TrimSpace(it.Name),
 		Artist: strings.TrimSpace(artist), Album: strings.TrimSpace(it.Album), DurationMS: it.RunTimeTicks / 10_000, Format: f,
 		SampleRate: rate, Bits: bits, Tagged: true, AddedMS: added(it.DateCreated),
-		TrackNo: max(it.IndexNumber, 0), DiscNo: max(it.ParentIndexNumber, 0)}
+		TrackNo: max(it.IndexNumber, 0), DiscNo: max(it.ParentIndexNumber, 0), FilePath: strings.TrimSpace(it.Path)}
 	if it.UserData != nil {
 		t.Favorite = it.UserData.IsFavorite
 	}

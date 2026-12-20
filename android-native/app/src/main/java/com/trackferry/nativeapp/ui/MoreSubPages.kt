@@ -5193,7 +5193,7 @@ fun SettingsSubPage(
             }
             launch {
                 AdminApiHelper.requestJson(app, "GET", "/api/public-url").onSuccess { obj ->
-                    val u = obj.optString("url")
+                    val u = resolveJsonUrlParts(obj, "url", "url_parts")
                     streamUrlFrom = obj.optString("from")
                     if (u.isNotBlank()) {
                         savedStreamUrl = u
@@ -6926,6 +6926,8 @@ fun SettingsSubPage(
         // 音箱取歌地址（AddressCard.tsx:88-158）
         item {
             val isLocalDraft = draftStreamUrl.contains("127.0.0.1") || draftStreamUrl.contains("localhost", ignoreCase = true)
+            val draftRelayLabel = relayAddressLabel(draftStreamUrl)
+            val savedRelayLabel = relayAddressLabel(savedStreamUrl)
             SettingAccordionCard(
                 title = "音箱取歌地址",
                 says = savedStreamUrl.ifBlank { "音箱靠这个地址拿音频。没设好时，音箱会答应了却一直不出声" },
@@ -6936,8 +6938,12 @@ fun SettingsSubPage(
                         size = DesignTokens.Layout.chipRadiusDp,
                     )
                 },
-                light = if (savedStreamUrl.isBlank()) SettingLight.Warn else SettingLight.Ok,
-                stateLabel = if (savedStreamUrl.isBlank()) "还没设置" else "已设置",
+                light = if (savedStreamUrl.isBlank() || savedRelayLabel != null) SettingLight.Warn else SettingLight.Ok,
+                stateLabel = when {
+                    savedStreamUrl.isBlank() -> "还没设置"
+                    savedRelayLabel != null -> "需修改"
+                    else -> "已设置"
+                },
                 expanded = isExpanded("address"),
                 onToggle = { toggleCard("address") },
             ) {
@@ -6964,6 +6970,11 @@ fun SettingsSubPage(
                         }
                         if (lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("::1")) {
                             streamUrlResult = false to "127.0.0.1、localhost 或 ::1 指的是音箱自己，要填这台 NAS 在局域网里的地址。"
+                            return@SubActionPill
+                        }
+                        val relayKind = relayAddressLabel(trimmed)
+                        if (relayKind != null) {
+                            streamUrlResult = false to "${relayKind}地址会变动，音箱无法直接取歌，请填 NAS 的局域网地址或固定反向代理网址。"
                             return@SubActionPill
                         }
                         streamUrlTesting = true
@@ -7009,7 +7020,7 @@ fun SettingsSubPage(
                             scope.launch {
                                 AdminApiHelper.requestJson(app, "PUT", "/api/public-url", JSONObject().put("empty", true))
                                     .onSuccess { res ->
-                                        val u = res.optString("url")
+                                        val u = resolveJsonUrlParts(res, "url", "url_parts")
                                         savedStreamUrl = u
                                         draftStreamUrl = u
                                         streamUrlFrom = res.optString("from")
@@ -7024,6 +7035,13 @@ fun SettingsSubPage(
                     Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
                     Text(
                         text = "127.0.0.1 和 localhost 指的是音箱自己，要填这台 NAS 在局域网里的地址。",
+                        color = palette.bad,
+                        fontSize = DesignTokens.TypeSize.micro,
+                    )
+                } else if (draftRelayLabel != null && streamUrlResult == null) {
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    Text(
+                        text = "${draftRelayLabel}地址会变动，音箱无法直接取歌，请填 NAS 的局域网地址或固定反向代理网址。",
                         color = palette.bad,
                         fontSize = DesignTokens.TypeSize.micro,
                     )
@@ -11526,4 +11544,39 @@ internal fun SubActionPill(
             maxLines = 1,
         )
     }
+}
+
+private val relayHostRules = listOf(
+    "5ddd.com" to "飞牛中继",
+    "fnos.net" to "飞牛中继",
+    "fnnas.com" to "飞牛中继",
+    "quickconnect.to" to "NAS 中继",
+    "quickconnect.cn" to "NAS 中继",
+    "ug.link" to "NAS 中继",
+)
+
+internal fun relayAddressLabel(raw: String): String? {
+    val s = raw.trim()
+    if (s.isEmpty()) return null
+    val withProto = if (s.contains("://")) s else "http://$s"
+    val host = runCatching { java.net.URI(withProto).host }.getOrNull()?.lowercase()?.trimEnd('.') ?: return null
+    for ((suffix, label) in relayHostRules) {
+        if (host == suffix || host.endsWith(".$suffix")) return label
+    }
+    return null
+}
+
+internal fun resolveJsonUrlParts(obj: JSONObject, rawKey: String, partsKey: String): String {
+    val parts = obj.optJSONObject(partsKey)
+    if (parts != null) {
+        val scheme = parts.optString("scheme").trim()
+        val host = parts.optString("host").trim()
+        if (scheme.isNotEmpty() && host.isNotEmpty()) {
+            val port = parts.optString("port").trim()
+            val path = parts.optString("path").trim().trimEnd('/')
+            val formattedHost = if (host.contains(':') && !host.startsWith('[')) "[$host]" else host
+            return "$scheme://$formattedHost${if (port.isNotEmpty()) ":$port" else ""}$path"
+        }
+    }
+    return obj.optString(rawKey).trim().trimEnd('/')
 }

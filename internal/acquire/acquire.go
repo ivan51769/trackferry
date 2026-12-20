@@ -123,7 +123,8 @@ type Place struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	// Root 是容器里的目录。
-	Root string `json:"root"`
+	Root        string        `json:"root"`
+	CurrentRoot func() string `json:"-"`
 	// Says 说明这个位置的用处和要求。
 	Says string `json:"says"`
 	// Make 表示 Root 是 TrackFerry 自己的子目录：上一级存在时可以直接建出来。
@@ -425,10 +426,17 @@ func (s *Service) SaveSettings(ctx context.Context, in Settings) (Settings, erro
 	return s.Settings(ctx), nil
 }
 
+func (p Place) current() *Place {
+	if p.CurrentRoot != nil {
+		p.Root = p.CurrentRoot()
+	}
+	return &p
+}
+
 func (s *Service) place(id string) *Place {
 	for i := range s.Places {
 		if s.Places[i].ID == id {
-			return &s.Places[i]
+			return s.Places[i].current()
 		}
 	}
 	return nil
@@ -482,7 +490,7 @@ func (s *Service) chosen(cfg Settings, see prober) *Place {
 		return p
 	}
 	for i := range s.Places {
-		p := &s.Places[i]
+		p := s.Places[i].current()
 		if !p.Default {
 			continue
 		}
@@ -639,7 +647,8 @@ func (s *Service) DirStatusWithContext(ctx context.Context) DirInfo {
 			info.DownloadedFiles, info.DownloadedBytes = s.dirUsage(statRoot)
 		}
 	}
-	for _, p := range s.Places {
+	for _, configured := range s.Places {
+		p := *configured.current()
 		_, m, w := see(p.Root, p.Make)
 		if !m { // 没挂载的位置选不了，不列出来
 			continue

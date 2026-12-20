@@ -59,7 +59,59 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             || route.StartsWith("/api/lists/", StringComparison.Ordinal) && route != "/api/lists/playlist-writes" &&
                !route.EndsWith("/managers", StringComparison.Ordinal) && !route.EndsWith("/sync", StringComparison.Ordinal)
             || route.StartsWith("/api/client/v1/", StringComparison.Ordinal) && route.Split('/').ElementAtOrDefault(4)
-                is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search";
+                is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search" or "folders" or "lists";
+    }
+
+    public Task<JsonDocument?> GetFoldersTreeJsonAsync(CancellationToken ct = default, bool summary = false)
+        => GetJsonAsync("/api/client/v1/folders/tree" + (summary ? "?summary=1" : ""), ct);
+
+    public Task<JsonDocument?> GetFolderDetailJsonAsync(
+        string folderId,
+        string childSort = "name",
+        string sort = "",
+        CancellationToken ct = default,
+        bool? recursive = null)
+    {
+        var target = string.IsNullOrWhiteSpace(folderId) ? "root" : folderId;
+        var qs = new List<string>();
+        if (recursive.HasValue) qs.Add(recursive.Value ? "only=recursive" : "only=direct");
+        if (!string.IsNullOrWhiteSpace(childSort)) qs.Add($"child_sort={Uri.EscapeDataString(childSort)}");
+        if (!string.IsNullOrWhiteSpace(sort)) qs.Add($"sort={Uri.EscapeDataString(sort)}");
+        var suffix = qs.Count > 0 ? "?" + string.Join("&", qs) : "";
+        return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct);
+    }
+
+    public async Task<(bool Ok, string Error)> SetListListeningAsync(
+        string listId,
+        FolderListeningPolicy policy,
+        CancellationToken ct = default)
+    {
+        var (ok, doc, err) = await SendJsonWithBodyAsync(
+            HttpMethod.Put,
+            $"/api/client/v1/lists/{Uri.EscapeDataString(listId)}/listening",
+            new { ordered = policy.Ordered, remember = policy.Remember, by_title = policy.ByTitle },
+            ct);
+        doc?.Dispose();
+        return (ok, err);
+    }
+
+    public async Task<(bool Ok, bool RandomExcluded, string Error)> SetListRandomExclusionAsync(
+        string listId,
+        bool exclude,
+        CancellationToken ct = default)
+    {
+        var (ok, doc, err) = await SendJsonWithBodyAsync(
+            HttpMethod.Put,
+            $"/api/client/v1/lists/{Uri.EscapeDataString(listId)}/random-exclusion",
+            new { exclude },
+            ct);
+        using (doc)
+        {
+            var excluded = exclude;
+            if (doc != null && doc.RootElement.TryGetProperty("random_excluded", out var prop) && prop.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                excluded = prop.GetBoolean();
+            return (ok, excluded, err);
+        }
     }
 
     public HttpTrackFerryApiClient(string baseUrl, string? bearerToken = null, SandboxTrackFerryApiClient? fallback = null)
@@ -153,11 +205,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 if (!resp.IsSuccessStatusCode)
                 {
                     if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(ct));
+                    if (path.StartsWith("/api/client/v1/folders/", StringComparison.Ordinal))
+                        resp.EnsureSuccessStatusCode();
                     return null;
                 }
                 var text = await resp.Content.ReadAsStringAsync(ct);
                 return string.IsNullOrWhiteSpace(text) ? null : JsonDocument.Parse(text);
             }
+        }
+        catch (HttpRequestException e) when (e.StatusCode != null && path.StartsWith("/api/client/v1/folders/", StringComparison.Ordinal))
+        {
+            throw;
         }
         catch
         {
@@ -2661,9 +2719,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         {
             if (doc is not null)
             {
-                publicBaseUrl = GetString(doc.RootElement, "url") ?? "";
+                publicBaseUrl = ResolveJsonUrlParts(doc.RootElement, "url", "url_parts");
                 publicUrlFrom = GetString(doc.RootElement, "from") ?? "";
-                publicUrlConfig = GetString(doc.RootElement, "config") ?? "";
+                publicUrlConfig = ResolveJsonUrlParts(doc.RootElement, "config", "config_parts");
             }
         }
 
@@ -4051,6 +4109,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         using (doc)
         {
             var r = doc.RootElement;
+            var message = GetString(r, "message") ?? "检测完成";
+            if (GetString(r, "ipv6_hint") is { Length: > 0 } hint)
+                message += "\n" + hint; // 只在 IPv4 上监听，而这个地址只能走 IPv6
             return (
                 GetBool(r, "can_save"),
                 GetString(r, "url") ?? url,
@@ -4058,7 +4119,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 GetBool(r, "stream_ok"),
                 GetBool(r, "insecure_http"),
                 GetString(r, "status") ?? "unreachable",
-                GetString(r, "message") ?? "检测完成"
+                message
             );
         }
     }
@@ -4112,7 +4173,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             if (r.TryGetProperty("devices", out var list) && list.ValueKind == JsonValueKind.Array)
                 foreach (var d in list.EnumerateArray()) devices.Add((GetString(d, "name") ?? "", GetString(d, "status") ?? ""));
             return new NetworkState(GetString(r, "away_url") ?? "", GetBool(r, "away_verified"), GetString(r, "away_in_use") ?? "",
-                !r.TryGetProperty("can_transcode", out var can) || can.ValueKind != JsonValueKind.False, devices);
+                !r.TryGetProperty("can_transcode", out var can) || can.ValueKind != JsonValueKind.False, devices,
+                GetString(r, "ipv6_hint") ?? "");
         }
         catch when (!ct.IsCancellationRequested) { return null; }
     }
@@ -4256,6 +4318,23 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     }
 
     public IReadOnlyList<VoiceCommandGuide> GetVoiceCommandGuides() => _guideProvider.GetVoiceCommandGuides();
+
+    private static string ResolveJsonUrlParts(JsonElement el, string rawName, string partsName)
+    {
+        if (el.TryGetProperty(partsName, out var parts) && parts.ValueKind == JsonValueKind.Object)
+        {
+            var scheme = (GetString(parts, "scheme") ?? "").Trim();
+            var host = (GetString(parts, "host") ?? "").Trim();
+            if (scheme.Length > 0 && host.Length > 0)
+            {
+                var port = (GetString(parts, "port") ?? "").Trim();
+                var path = (GetString(parts, "path") ?? "").Trim().TrimEnd('/');
+                var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
+                return $"{scheme}://{formattedHost}{(port.Length > 0 ? ":" + port : "")}{path}";
+            }
+        }
+        return (GetString(el, rawName) ?? "").Trim().TrimEnd('/');
+    }
 
     private static string? GetString(JsonElement el, string name)
         => el.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;

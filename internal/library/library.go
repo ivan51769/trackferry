@@ -6,9 +6,11 @@ package library
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -105,24 +107,33 @@ type Library struct {
 	// FolderBlock says why the music folder cannot serve ("" when it can); nil: it always can.
 	FolderBlock func() string
 
-	mu             sync.RWMutex
-	scanMu         sync.Mutex
-	idx            *index
-	formatPrefs    FormatPrefs
-	marks          map[string]bool // favourites kept here, by path; nil: each song's own
-	combinedMarks  bool
-	randomExcluded map[string]bool // paths excluded from automatic music
-	loaded         bool            // idx is what the database holds
-	running        bool
-	seen           int
-	cur            *Report
-	last           *Report
-	trigger        chan struct{}
-	retimed        chan struct{}      // the interval was changed
-	cancel         context.CancelFunc // stops the running scan
-	loadAt         time.Time          // when a running scan last refreshed the index
-	empty          time.Time          // the folder read empty from then on, tracks still indexed
-	forget         bool               // the next scan drops the tracks of an empty folder at once
+	mu                    sync.RWMutex
+	scanMu                sync.Mutex
+	loadMu                sync.Mutex
+	idx                   *index
+	formatPrefs           FormatPrefs
+	marks                 map[string]bool // favourites kept here, by path; nil: each song's own
+	combinedMarks         bool
+	onLoad                func(context.Context) // 每次 Load 完成后重算本地收藏等派生标记
+	randomExcluded        map[string]bool       // paths excluded from automatic music
+	randomExcludedFolders map[string][]string   // scoped folder key to last known members
+	randomRevision        uint64
+	randomCache           struct {
+		index    *index
+		revision uint64
+		blocked  map[int]bool
+	}
+	loaded  bool // idx is what the database holds
+	running bool
+	seen    int
+	cur     *Report
+	last    *Report
+	trigger chan struct{}
+	retimed chan struct{}      // the interval was changed
+	cancel  context.CancelFunc // stops the running scan
+	loadAt  time.Time          // when a running scan last refreshed the index
+	empty   time.Time          // the folder read empty from then on, tracks still indexed
+	forget  bool               // the next scan drops the tracks of an empty folder at once
 
 	thumbs      string // where small covers are kept
 	thumbsGrew  func()
@@ -134,23 +145,228 @@ func New(dir string, st *store.Store, log *slog.Logger) *Library {
 	return &Library{dir: dir, st: st, log: log, idx: newIndex(nil), trigger: make(chan struct{}, 1), retimed: make(chan struct{}, 1)}
 }
 
-// Load fills the in-memory index from the database.
-func (l *Library) Load(ctx context.Context) error {
-	rows, err := l.st.Tracks(ctx)
+// Dir 返回当前生效的音乐文件夹路径。
+func (l *Library) Dir() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.dir
+}
+
+const settingIndexedRoot = "library.indexed_root"
+const settingOriginalRoot = "library.original_root"
+const rootAliasPrefix = "library.moved_root."
+
+// The first music root owns legacy relative references. Further roots get
+// a private namespace. Reopening a previously used directory restores its references.
+func (l *Library) listRoot(ctx context.Context, dir string) (string, error) {
+	original, err := l.st.Setting(ctx, settingOriginalRoot)
+	if err != nil {
+		return "", err
+	}
+	if original == "" {
+		original, err = l.st.Setting(ctx, settingIndexedRoot)
+		if err != nil {
+			return "", err
+		}
+		if original == "" {
+			original = rootSignature(l.Dir())
+		}
+		if err = l.st.SetSetting(ctx, settingOriginalRoot, original); err != nil {
+			return "", err
+		}
+	}
+	sig := rootSignature(dir)
+	if alias, err := l.st.Setting(ctx, rootAliasPrefix+sig); err != nil {
+		return "", err
+	} else if alias != "" {
+		sig = alias
+	}
+	if original == sig {
+		return "", nil
+	}
+	return sig, nil
+}
+
+func (l *Library) ListRoot() string { return l.index().listRoot }
+
+func rootSignature(dir string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(dir))))
+}
+
+// BindMusicRoot also handles a changed mount configured outside the web UI: it is
+// taken as the same music moved. Switching to other music is done in the page.
+func (l *Library) BindMusicRoot(ctx context.Context) error {
+	if _, err := l.listRoot(ctx, l.Dir()); err != nil {
+		return err
+	}
+	prev, err := l.st.Setting(ctx, settingIndexedRoot)
 	if err != nil {
 		return err
 	}
-	// Only the songs of the sources switched on play. Those of the others stay, hidden: they
-	// keep their IDs (queues, history and the speakers' lists point at them) and need no full
-	// read when switched on again. Logging out drops them at the next scan.
-	rank := rankOf(l.Sources(ctx).Order)
-	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
-		k := l.sourceOf(t)
-		_, on := rank[k]
-		return k != "" && !on
-	})
-	rows, twins := l.twin(rows, rank)
-	idx := newIndex(rows).join(twins)
+	sig := rootSignature(l.Dir())
+	if prev == sig {
+		return nil
+	}
+	settings := map[string]string{settingIndexedRoot: sig}
+	if existing, err := l.st.Setting(ctx, rootAliasPrefix+sig); err != nil {
+		return err
+	} else if existing == "" {
+		// A path changed outside the page (a new mount point, the fnOS wizard) is
+		// usually the same music moved: keep its favourites and rules, as before.
+		source := sig
+		if original, err := l.st.Setting(ctx, settingOriginalRoot); err != nil {
+			return err
+		} else if prev != "" && sig != original {
+			source = prev
+			if alias, err := l.st.Setting(ctx, rootAliasPrefix+prev); err != nil {
+				return err
+			} else if alias != "" {
+				source = alias
+			}
+		}
+		settings[rootAliasPrefix+sig] = source
+	}
+	if prev != "" {
+		settings[settingEmptySince] = ""
+	}
+	_, err = l.st.SwitchMusicRoot(ctx, settings, prev != "", -1)
+	return err
+}
+
+// SwitchDir serializes a root change with scans and background index reloads.
+// Validate before saving. A missing default mount is allowed when clearing an override.
+func (l *Library) SwitchDir(ctx context.Context, override, dir string, setStream func(string)) error {
+	return l.ChangeMusicDir(ctx, override, dir, false, setStream)
+}
+
+// A move preserves the original root identity only when explicitly requested.
+func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move bool, setStream func(string)) error {
+	if override != "" || dir != "/music" {
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			return ErrSourceRule("目录不存在或没有读取权限，请核对路径和授权后重试。")
+		}
+		f, err := os.Open(dir)
+		if err != nil {
+			return ErrSourceRule("目录不存在或没有读取权限，请核对路径和授权后重试。")
+		}
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return ErrSourceRule("请选择可读取的音乐文件夹。")
+		}
+	}
+	l.mu.RLock()
+	cancel := l.cancel
+	l.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	l.scanMu.Lock()
+	defer l.scanMu.Unlock()
+	defer l.Rescan()
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+	settings := map[string]string{SettingFolderDir: override, settingIndexedRoot: rootSignature(dir)}
+	changed := filepath.Clean(dir) != filepath.Clean(l.Dir())
+	var next *index
+	expected := int64(-1)
+	if changed {
+		sig := rootSignature(dir)
+		existing, err := l.st.Setting(ctx, rootAliasPrefix+sig)
+		if err != nil {
+			return err
+		}
+		if move {
+			if override == "" {
+				return ErrSourceRule("搬迁时请填写新目录")
+			}
+			source := l.ListRoot()
+			original, err := l.st.Setting(ctx, settingOriginalRoot)
+			if err != nil {
+				return err
+			}
+			if source == "" {
+				source = original
+			}
+			if source == "" || (existing != "" && existing != source) || (sig == original && source != original) {
+				return ErrSourceRule("目标目录已有独立记录，请按切换曲库处理")
+			}
+			settings[rootAliasPrefix+sig] = source
+		} else if existing == "" {
+			settings[rootAliasPrefix+sig] = sig
+		}
+		rows, version, err := l.st.TrackSnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool { return t.GUID == "" })
+		expected = version
+		next, err = l.prepareIndex(ctx, rows, version, dir, settings)
+		if err != nil {
+			return err
+		}
+		if move {
+			next.listRoot = l.ListRoot()
+		}
+		settings[settingEmptySince] = ""
+	}
+	published, err := l.st.SwitchMusicRoot(ctx, settings, changed, expected)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if changed {
+		next.version = published
+		if l.marks != nil {
+			next.mark(l.marks, l.combinedMarks)
+		}
+		l.randomCache.index = nil
+		l.idx, l.empty, l.forget, l.last, l.seen = next, time.Time{}, false, nil, 0
+	}
+	l.dir, l.loaded = dir, false
+	if setStream != nil {
+		setStream(dir)
+	}
+	return nil
+}
+
+// SetLoadHook 注册每次曲库索引加载完成后的回调，用于按最新索引刷新本地收藏红心。
+func (l *Library) SetLoadHook(fn func(context.Context)) {
+	l.mu.Lock()
+	l.onLoad = fn
+	l.mu.Unlock()
+}
+
+// Load fills the in-memory index from the database.
+func (l *Library) Load(ctx context.Context) error {
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+	for attempt := 0; ; attempt++ {
+		err := l.loadSnapshot(ctx)
+		if !errors.Is(err, store.ErrSnapshotChanged) || attempt >= 2 {
+			if err == nil {
+				l.mu.RLock()
+				hook := l.onLoad
+				l.mu.RUnlock()
+				if hook != nil {
+					hook(ctx)
+				}
+			}
+			return err
+		}
+	}
+}
+
+func (l *Library) loadSnapshot(ctx context.Context) error {
+	rows, version, err := l.st.TrackSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	idx, err := l.prepareIndex(ctx, rows, version, l.Dir(), nil)
+	if err != nil {
+		return err
+	}
 	var empty time.Time
 	if v, _ := l.st.Setting(ctx, settingEmptySince); v != "" {
 		if ms, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -161,9 +377,65 @@ func (l *Library) Load(ctx context.Context) error {
 	if l.marks != nil {
 		idx = idx.mark(l.marks, l.combinedMarks)
 	}
+	l.randomCache.index = nil
+	if l.idx.version > idx.version {
+		l.mu.Unlock()
+		return store.ErrSnapshotChanged
+	}
 	l.idx, l.loaded, l.empty = idx, true, empty
 	l.mu.Unlock()
 	return nil
+}
+
+func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, version int64, dir string, switching map[string]string) (*index, error) {
+	// Disabled sources stay in SQLite, hidden from playback.
+	src := l.Sources(ctx)
+	rank := rankOf(src.Order)
+	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
+		k := l.sourceOf(t)
+		_, on := rank[k]
+		return k != "" && !on
+	})
+	scope, err := l.listRoot(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].GUID == "" {
+			rows[i].ListRoot = scope
+		}
+	}
+	sourcePaths := make(map[string]bool)
+	paths, settings, err := l.logicalPaths(ctx, rows, sourcePaths)
+	if err != nil {
+		return nil, err
+	}
+	rows, twins := l.twin(rows, rank)
+	sources := make([]FolderSourceInfo, 0, len(src.Order))
+	for _, k := range src.Order {
+		name := defaultSourceName(k)
+		if srv := l.ServerKind(k); srv != nil {
+			name = srv.Name()
+		}
+		sources = append(sources, FolderSourceInfo{Kind: k, Name: name})
+	}
+	idx := newIndex(rows).join(twins)
+	idx.version = version
+	idx.listRoot = scope
+	idx.folderPaths = paths
+	for _, source := range sources {
+		if available, seen := sourcePaths[source.Kind]; seen && !available {
+			idx.missingFolderSources = append(idx.missingFolderSources, source.Name)
+		}
+	}
+	idx.withFolders(sources, l.sourceOf)
+	if switching != nil {
+		maps.Copy(switching, settings)
+		switching[settingFolderScope] = folderScopeSignature(src.Order, twins)
+	} else if idx.version, err = l.publishFolderScope(ctx, src.Order, twins, settings, len(paths) > 0, version); err != nil {
+		return nil, err
+	}
+	return idx, nil
 }
 
 // How often the library is read again, in minutes. 0: only when asked, and at the start.
@@ -458,7 +730,8 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 		}
 		return nil // each sync loaded what changed; a switch loaded at the start (see Restart)
 	}
-	entries, err := os.ReadDir(l.dir)
+	dir := l.Dir()
+	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // the folder is optional
 		return err
 	}
@@ -595,7 +868,8 @@ func skip(name string) bool {
 }
 
 func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, reread bool) error {
-	covers := &folderCovers{dir: l.dir, known: map[string]string{}}
+	dir := l.Dir()
+	covers := &folderCovers{dir: dir, known: map[string]string{}}
 	var changed []store.TrackRow
 	var seen []int64
 	flush := func() error {
@@ -618,12 +892,12 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			rr.Samples = append(rr.Samples, p)
 		}
 	}
-	top := filepath.Join(l.dir, rr.Name)
+	top := filepath.Join(dir, rr.Name)
 	err := filepath.WalkDir(top, func(p string, d fs.DirEntry, werr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		rel, _ := filepath.Rel(l.dir, p)
+		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		if werr != nil {
 			if p == top {
@@ -651,7 +925,22 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		}
 		ext := strings.ToLower(filepath.Ext(p))
 		format := formats[ext]
-		if format == "" || !d.Type().IsRegular() {
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if format == "" {
+			if why := localSkipReason(ext); why != "" {
+				l.mu.Lock()
+				rep.Skipped++
+				if rep.SkippedBy == nil {
+					rep.SkippedBy, rep.SkippedSome = map[string]int{}, map[string][]string{}
+				}
+				rep.SkippedBy[why]++
+				if len(rep.SkippedSome[why]) < 3 {
+					rep.SkippedSome[why] = append(rep.SkippedSome[why], path.Base(rel))
+				}
+				l.mu.Unlock()
+			}
 			return nil
 		}
 		fi, err := d.Info()
@@ -691,7 +980,8 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				note(rel, false)
 			}
 			t := store.TrackRow{Path: rel, Root: rr.Name, Size: fi.Size(), MTimeMS: fi.ModTime().UnixMilli(), Title: m.Title, Artist: m.Artist,
-				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != ""}
+				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != "",
+				TrackNo: max(m.TrackNo, 0), DiscNo: max(m.DiscNo, 0)}
 			t.AlbumID = localAlbumID(rr.Name, rel, m.Album, m.AlbumArtist)
 			t.Cover = covers.cover(t, m.Picture)
 			if t.Cover == "" && ok && strings.HasPrefix(old.Cover, NetCover) {
@@ -764,4 +1054,17 @@ func explain(err error) string {
 		return "没有读取权限"
 	}
 	return err.Error()
+}
+
+func localSkipReason(ext string) string {
+	switch ext {
+	case ".cue":
+		return "cue"
+	case ".dts":
+		return "dts"
+	case ".ape", ".dsf", ".dff", ".wma", ".wv", ".opus", ".aiff", ".aif", ".mpc":
+		return "format"
+	default:
+		return ""
+	}
 }

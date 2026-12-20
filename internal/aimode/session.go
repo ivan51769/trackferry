@@ -66,15 +66,18 @@ type Service struct {
 	Idle func(string, func() error) error
 	// InterruptVoice attempts to suppress native audio on the speaker for an accepted AI turn.
 	InterruptVoice func(context.Context, string) (bool, error)
-	music          musicBackend
-	mu             sync.Mutex
-	cfg            Config
-	sessions       map[string]*turn
-	events         []Event
-	workers        chan struct{}
-	history        []*TurnDetail
-	historyID      int64
-	exits          map[string]*exitNotice
+	// Store 用于读取立体声组合推流接口并落盘自适应学习到的线路与接口；nil 时跳过持久化。
+	Store     *store.Store
+	fetchWait time.Duration // 仅用于测试缩短单次取流等待
+	music     musicBackend
+	mu        sync.Mutex
+	cfg       Config
+	sessions  map[string]*turn
+	events    []Event
+	workers   chan struct{}
+	history   []*TurnDetail
+	historyID int64
+	exits     map[string]*exitNotice
 }
 
 func New(path string, speaker Speaker, streams *stream.Server, device func(context.Context, string) (store.Device, error)) (*Service, error) {
@@ -523,28 +526,24 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 			return false, err
 		}
 	}
-	err := s.submitSpeech(ctx, d, text, h, clipID, replaceNative, step)
-	if err != nil {
-		if h != nil {
-			h.SilenceSpeech()
+	var sent time.Time
+	if h == nil {
+		if err := s.submitSpeech(ctx, d, replaceNative, step, func() error {
+			return s.speaker.Speak(ctx, d.DeviceID, text)
+		}); err != nil {
+			return false, err
 		}
-		return false, err
-	}
-	sent := time.Now()
-	recordSpeech(ctx, v, text, sent)
-	step("投放", "音箱已收到播报")
-	if h != nil {
-		select {
-		case <-h.Fetched():
-			step("取流", "音箱已请求语音音频")
-			clipDone = s.finishClip(d, h, clipID, text)
-		case <-ctx.Done():
+		sent = time.Now()
+		recordSpeech(ctx, v, text, sent)
+		step("投放", "音箱已收到播报")
+	} else {
+		var err error
+		sent, err = s.deliverSpeech(ctx, d, v, text, h, clipID, replaceNative, step)
+		if err != nil {
 			h.SilenceSpeech()
-			return false, ctx.Err()
-		case <-time.After(5 * time.Second):
-			h.SilenceSpeech()
-			return false, errors.New("播报已提交，但音箱没有请求语音音频")
+			return false, err
 		}
+		clipDone = s.finishClip(d, h, clipID, text)
 	}
 	if !wait {
 		return false, nil
@@ -629,7 +628,183 @@ func speakerIdle(p xiaomi.PlayStatus) bool {
 	return !p.Playing() && (p.Status != xiaomi.PlayPaused || p.AudioID == "" && p.Duration <= 0 && p.Position <= 0)
 }
 
-func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string, h *stream.Handle, clipID string, replaceNative bool, step func(string, string)) error {
+type speechAPISpeaker interface {
+	PlayURLWithAPI(context.Context, string, string, string, string) error
+}
+
+type speechCandidate struct {
+	api   string
+	url   string
+	route string
+}
+
+func speechDeviceErrorCode(err error) int {
+	var de *xiaomi.DeviceError
+	if errors.As(err, &de) {
+		return de.Code
+	}
+	return 0
+}
+
+func (s *Service) speechRoutePlan(ctx context.Context, d store.Device, h *stream.Handle) (primaryRoute, primaryAPI string, forcedAPI, canSwitchAPI bool, primary speechCandidate, fallbacks []speechCandidate) {
+	route, primaryBase, altRoute, altBase := takeover.ResolveSpeakerRoute(d, s.streams)
+	primaryURL := h.URLWithBase(primaryBase)
+	altURL := ""
+	if altBase != "" && altBase != primaryBase {
+		altURL = h.URLWithBase(altBase)
+	}
+	primaryAPI, altAPI := takeover.ResolvePlayAPI(d.Hardware, d.PlayAPILearned)
+	if s.Store != nil {
+		if pair, ok, err := s.Store.StereoPairForDevice(ctx, d.DeviceID); err == nil && ok && pair.Active() && pair.LeadDeviceID == d.DeviceID && xiaomi.ValidPlayAPI(pair.PlayAPI) {
+			primaryAPI, altAPI, forcedAPI = pair.PlayAPI, "", true
+		}
+	}
+	_, hasAPISpeaker := s.speaker.(speechAPISpeaker)
+	canSwitchAPI = hasAPISpeaker && !forcedAPI && altAPI != ""
+	primary = speechCandidate{api: primaryAPI, url: primaryURL, route: route}
+	// 与 takeover 一致：超时未取流时先切备选线路（保留主接口），再切备选接口。
+	if altURL != "" {
+		fallbacks = append(fallbacks, speechCandidate{api: primaryAPI, url: altURL, route: altRoute})
+	}
+	if canSwitchAPI {
+		if primaryURL != "" {
+			fallbacks = append(fallbacks, speechCandidate{api: altAPI, url: primaryURL, route: route})
+		}
+		if altURL != "" {
+			fallbacks = append(fallbacks, speechCandidate{api: altAPI, url: altURL, route: altRoute})
+		}
+	}
+	return route, primaryAPI, forcedAPI, canSwitchAPI, primary, fallbacks
+}
+
+func (s *Service) pushSpeechCandidate(ctx context.Context, d store.Device, c speechCandidate, clipID string) error {
+	if apiSp, ok := s.speaker.(speechAPISpeaker); ok && c.api != "" {
+		return apiSp.PlayURLWithAPI(ctx, d.DeviceID, c.api, c.url, clipID)
+	}
+	return s.speaker.PlaySpeechURL(ctx, d.DeviceID, d.Hardware, c.url, clipID)
+}
+
+func (s *Service) speechWaitDuration(hasMore bool) time.Duration {
+	if s.fetchWait > 0 {
+		return s.fetchWait
+	}
+	if hasMore {
+		return 3500 * time.Millisecond
+	}
+	return 5 * time.Second
+}
+
+func (s *Service) deliverSpeech(ctx context.Context, d store.Device, v Voice, text string, h *stream.Handle, clipID string, replaceNative bool, step func(string, string)) (time.Time, error) {
+	primaryRoute, primaryAPI, forcedAPI, canSwitchAPI, primary, fallbacks := s.speechRoutePlan(ctx, d, h)
+	tried := map[string]bool{}
+	markTried := func(c speechCandidate) { tried[c.api+"\x00"+c.url] = true }
+	nextFallback := func() (speechCandidate, bool) {
+		for _, c := range fallbacks {
+			if c.url != "" && !tried[c.api+"\x00"+c.url] {
+				return c, true
+			}
+		}
+		return speechCandidate{}, false
+	}
+
+	cur := primary
+	hardRefusal := false
+	var sent time.Time
+
+	onFetched := func() (time.Time, error) {
+		note := "音箱已请求语音音频"
+		if cur.route != primaryRoute || cur.api != primaryAPI {
+			note = fmt.Sprintf("音箱已请求语音音频（%s）", xiaomi.PlayAPIMethod(cur.api))
+		}
+		step("取流", note)
+		if s.Store != nil {
+			bg := context.WithoutCancel(ctx)
+			takeover.RecordSpeakerRouteOutcome(bg, s.Store, d.DeviceID, cur.route, cur.route != primaryRoute)
+			if !forcedAPI && canSwitchAPI {
+				takeover.RecordPlayAPIOutcome(bg, s.Store, d.DeviceID, d.Hardware, cur.api, cur.api != primaryAPI, hardRefusal)
+			}
+		}
+		return sent, nil
+	}
+
+	// 首推在 submitSpeech 内等待音箱空闲后执行；若音箱硬拒收（如 -32768）则立刻改用互补接口。
+	err := s.submitSpeech(ctx, d, replaceNative, step, func() error {
+		markTried(cur)
+		err := s.pushSpeechCandidate(ctx, d, cur, clipID)
+		if err != nil && ctx.Err() == nil && canSwitchAPI {
+			if code := speechDeviceErrorCode(err); code != 0 {
+				alt := speechCandidate{api: xiaomi.AlternatePlayAPI(cur.api), url: cur.url, route: cur.route}
+				step("切换推流", fmt.Sprintf("%s 音箱拒收（%d），改用 %s", xiaomi.PlayAPIMethod(cur.api), code, xiaomi.PlayAPIMethod(alt.api)))
+				cur = alt
+				hardRefusal = true
+				markTried(cur)
+				err = s.pushSpeechCandidate(ctx, d, cur, clipID)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	sent = time.Now()
+	recordSpeech(ctx, v, text, sent)
+	step("投放", "音箱已收到播报")
+
+	for {
+		next, hasMore := nextFallback()
+		wait := time.NewTimer(s.speechWaitDuration(hasMore))
+		select {
+		case <-h.Fetched():
+			wait.Stop()
+			return onFetched()
+		case <-ctx.Done():
+			wait.Stop()
+			return time.Time{}, ctx.Err()
+		case <-wait.C:
+		}
+		if !hasMore {
+			return time.Time{}, errors.New("播报已提交，但音箱没有请求语音音频")
+		}
+		// 逐个尝试备选线路/接口，硬拒收时立刻继续下一个候选，不再空等。
+		for {
+			select {
+			case <-h.Fetched():
+				return onFetched()
+			default:
+			}
+			markTried(next)
+			if next.route != cur.route && next.route != "" {
+				step("切换推流", fmt.Sprintf("主线路未取流，改用备选线路（%s）", xiaomi.PlayAPIMethod(next.api)))
+			} else {
+				step("切换推流", fmt.Sprintf("%s 未取流，改用 %s", xiaomi.PlayAPIMethod(cur.api), xiaomi.PlayAPIMethod(next.api)))
+			}
+			perr := s.withIdle(d.DeviceID, func() error {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return s.pushSpeechCandidate(ctx, d, next, clipID)
+			})
+			if perr == nil {
+				cur = next
+				sent = time.Now()
+				break
+			}
+			if ctx.Err() != nil {
+				return time.Time{}, ctx.Err()
+			}
+			if speechDeviceErrorCode(perr) != 0 && next.api == primaryAPI {
+				hardRefusal = true
+			}
+			var ok bool
+			next, ok = nextFallback()
+			if !ok {
+				return time.Time{}, errors.New("播报已提交，但音箱没有请求语音音频")
+			}
+		}
+	}
+}
+
+func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNative bool, step func(string, string), send func() error) error {
 	wait := time.Now().Add(7 * time.Second)
 	var busy, last xiaomi.PlayStatus
 	var readErr error
@@ -667,20 +842,7 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string,
 			case !speakerIdle(p):
 				step("接管播报", "已打断，没法确认音箱在放什么，直接播报回答")
 			}
-			if h != nil {
-				_, base, _, _ := takeover.ResolveSpeakerRoute(d, s.streams)
-				audioURL := h.URLWithBase(base)
-				if d.PlayAPILearned != "" {
-					if apiSp, ok := s.speaker.(interface {
-						PlayURLWithAPI(context.Context, string, string, string, string) error
-					}); ok {
-						primaryAPI, _ := takeover.ResolvePlayAPI(d.Hardware, d.PlayAPILearned)
-						return apiSp.PlayURLWithAPI(ctx, d.DeviceID, primaryAPI, audioURL, clipID)
-					}
-				}
-				return s.speaker.PlaySpeechURL(ctx, d.DeviceID, d.Hardware, audioURL, clipID)
-			}
-			return s.speaker.Speak(ctx, d.DeviceID, text)
+			return send()
 		})
 		switch {
 		case errors.Is(err, errStatusUnread):

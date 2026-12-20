@@ -303,6 +303,9 @@ func (l *Library) AwaitImportedTrack(ctx context.Context, title, artist, savedRe
 				if r.Skip != "" || r.Track.Path == "" {
 					continue
 				}
+				if r.Track.FilePath == "" && r.FilePath != "" {
+					r.Track.FilePath = strings.TrimSpace(r.FilePath)
+				}
 				if matchSavedPath(r.FilePath, savedRelPath) {
 					matchedByServer[srv.Kind()] = r.Track.Path
 				}

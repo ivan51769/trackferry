@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-internal enum class TvSection { Home, Search, Charts, Mine }
+internal enum class TvSection { Home, Folders, Search, Charts, Mine }
 
 /** The three ways in on the home page. The tile plays at once; 更多 opens the page with 换一批. */
 internal enum class Discover(val title: String, val note: String, val source: String) {
@@ -235,6 +235,9 @@ internal fun TvLibraryScreen(
                 FerryBrand()
                 Row(horizontalArrangement = Arrangement.spacedBy(if (short) 8.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     StageNav("首页", TvGlyph.Home, Modifier.focusRequester(navFocus), selected = section == TvSection.Home) { land(TvSection.Home) }
+                    if (state.shelf?.foldersEnabled == true && state.shelf?.foldersAvailable == true) {
+                        StageNav("文件夹", TvGlyph.Queue, selected = section == TvSection.Folders) { land(TvSection.Folders) }
+                    }
                     StageNav("搜索", TvGlyph.Search, selected = section == TvSection.Search) { land(TvSection.Search) }
                     StageNav("榜单", TvGlyph.Discover, selected = section == TvSection.Charts) { land(TvSection.Charts) }
                     StageNav("跟随", TvGlyph.Speaker, onClick = follow)
@@ -254,6 +257,14 @@ internal fun TvLibraryScreen(
                     discover != null -> DiscoverPage(nas, state, discover, busy, starting, gutter, short, player,
                         play = { tracks, index -> play(tracks, index, drift = discover == Discover.Picks) }, playEntry = { playEntry(discover) }, open = ::open,
                         shuffle = { if (!busy) state.batch = Random.nextLong(1, Long.MAX_VALUE) }, back = { state.discover = null })
+                    section == TvSection.Folders -> TvFoldersScreen(
+                        nas = nas,
+                        gutter = gutter,
+                        short = short,
+                        revoked = revoked,
+                        onPlayFolderQueue = { q, idx, pos -> play(q.tracks, idx, listening = q, position = pos) },
+                        onExitToHome = { land(TvSection.Home) },
+                    )
                     section == TvSection.Search -> TvSearchScreen(nas, state.search, gutter, short, revoked, ::open,
                         playOne = { play(listOf(it), 0, drift = true) }, playInOrder = { list, i -> play(list, i) },
                         changed = { state.shelf = null })

@@ -736,14 +736,14 @@ export const routeHere = (r: { track_id?: number; title?: string; artist?: strin
 /** A list of the library's songs and online ones, in its order, from the row picked: a number
  *  is a track of the library, text is the row's ref. drift: the library at random follows, for
  *  songs that were not picked as a whole. */
-export function playListHere(list: string, tracks: HereListed[], from?: number | string, drift = false, scope: { playlistID?: string; ordered?: boolean; position?: number } = {}) {
+export function playListHere(list: string, tracks: HereListed[], from?: number | string, drift = false, scope: { playlistID?: string; ordered?: boolean; shuffled?: boolean; position?: number } = {}) {
   newIntent();
   const seen = new Set<string>();
   const listed = tracks.filter((x) => { const k = x.online && !x.id ? x.online : `t${x.id}`; return !seen.has(k) && seen.add(k); });
   const songs = listed.map((x, n) => ({ ...ofListed(x), n }));
   if (!songs.length) throw new Error('这里面没有能放的歌');
   let i = 0;
-  const mode = scope.ordered ? 'order' : s.mode;
+  const mode = scope.ordered ? 'order' : scope.shuffled ? 'shuffle' : s.mode;
   if (from === undefined) i = mode === 'shuffle' ? Math.floor(Math.random() * songs.length) : 0;
   else if (typeof from === 'string') i = listed.findIndex((x) => x.ref === from);
   else i = songs.findIndex((x) => x.track_id === from);
@@ -774,10 +774,12 @@ export async function listHere(what: Collection, from?: number | string, positio
     throw error;
   }
   if (action !== pendingList) return;
-  const saved = from === undefined && position === undefined && r.listening?.remember ? r.resume : null;
+  const restart = what.source === 'folder' && what.from_start;
+  const saved = !restart && from === undefined && position === undefined && r.listening?.remember ? r.resume : null;
   playListHere(r.list, r.songs, from ?? (saved ? (saved.ref || saved.track_id) : undefined), false, {
     playlistID: r.listening?.remember ? r.playlist_id : undefined,
-    ordered: r.listening?.ordered,
+    ordered: restart || r.listening?.ordered,
+    shuffled: what.source === 'library_random' && !r.listening?.ordered,
     position: position ?? saved?.position_ms,
   });
   return true;

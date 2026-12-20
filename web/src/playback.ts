@@ -52,7 +52,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
       let place: Place | undefined = origin ?? undefined;
       const selection = 'collection' in what ? what.collection : null;
       if (origin?.page !== 'charts') {
-        if (selection?.source === 'album' || selection?.source === 'playlist') place = { page: 'library', kind: selection.source, id: selection.id };
+        if (selection?.source === 'album' || selection?.source === 'playlist' || selection?.source === 'folder') place = { page: 'library', kind: selection.source, id: selection.id };
         if (selection?.source === 'artist') place = { page: 'library', kind: 'artist', id: selection.name };
         if (selection?.source === 'favorites') place = { page: 'library', kind: 'favorites' };
       }
@@ -80,6 +80,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
       } else {
         const selection = 'picks' in what ? { source: 'picks', name: what.picks.whole ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) } : {
           source: what.collection.source,
+          from_start: what.collection.source === 'folder' ? what.collection.from_start : undefined,
           source_id: 'id' in what.collection ? what.collection.id : undefined,
           name: 'name' in what.collection ? what.collection.name : undefined,
           only: 'only' in what.collection ? what.collection.only : undefined,

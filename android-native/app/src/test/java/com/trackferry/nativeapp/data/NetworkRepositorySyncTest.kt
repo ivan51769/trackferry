@@ -169,6 +169,29 @@ class NetworkRepositorySyncTest {
     }
 
     @Test
+    fun changingVersionDuringFullSyncKeepsPreviousSnapshot() = runBlocking {
+        server.removeContext("/api/client/v1/library/sync")
+        server.createContext("/api/client/v1/library/sync") { ex ->
+            val second = parseQuery(ex.requestURI.rawQuery.orEmpty())["cursor"] == "1"
+            val page = if (second) """{"version":2,"full_sync":true,"has_more":false,"tracks":[{"id":2,"title":"乙"}]}"""
+                else """{"version":1,"full_sync":true,"has_more":true,"next_cursor":1,"tracks":[{"id":1,"title":"甲"}]}"""
+            respond(ex, 200, page)
+        }
+        val base = "http://127.0.0.1:${server.address.port}"
+        val cfg = ServerConfig(lanUrl = base, deviceToken = validToken, serverId = serverId, isSandboxMode = false)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val api = ClientApiService()
+            val repo = NetworkRepository(filesDir, api, RouteSelector(api), { cfg },
+                { RouteStatus(RouteKind.Lan, base, serverId = serverId) }, scope = scope)
+            assertTrue(repo.syncLibrary().isFailure)
+            assertTrue(repo.library.value.tracks.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun syncsWritesAndReloads35000TracksWithinBudget() = runBlocking {
         val baseUrl = "http://127.0.0.1:${server.address.port}"
         val cfg = ServerConfig(

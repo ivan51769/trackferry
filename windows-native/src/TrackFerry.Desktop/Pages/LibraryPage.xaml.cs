@@ -43,6 +43,7 @@ public sealed partial class LibraryPage : Page
         };
         Unloaded += (_, _) =>
         {
+            CancelFolderRequests();
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
         };
@@ -58,6 +59,10 @@ public sealed partial class LibraryPage : Page
                 switch (_mode)
                 {
                     case "wall": await RenderWallFrontAsync(); break;
+                    case "folders":
+                        _folderTree = null;
+                        if (_folderLoad == null) await LoadFoldersViewAsync(_activeFolderId, resetTrackSort: false);
+                        break;
                     case "albums": await LoadAlbumsPageAsync(reset: true); break;
                     case "artists": await LoadArtistsPageAsync(reset: true); break;
                     case "playlists": PlaylistsGridView.ItemsSource = await _services.ActiveRepository.GetPlaylistsAsync(); break;
@@ -93,6 +98,7 @@ public sealed partial class LibraryPage : Page
 
         StyleTab(TabWallBtn, mode == "wall");
         StyleTab(TabAllBtn, mode == "tracks");
+        StyleTab(TabFoldersBtn, mode == "folders");
         StyleTab(TabAlbumsBtn, mode == "albums");
         StyleTab(TabArtistsBtn, mode == "artists");
         StyleTab(TabPlaylistsBtn, mode == "playlists");
@@ -107,6 +113,8 @@ public sealed partial class LibraryPage : Page
             TabMissingBtn.Visibility = Visibility.Collapsed;
             if (mode == "missing") mode = "wall";
         }
+        if (mode != "folders") CancelFolderRequests();
+        _folderTree = null;
         _mode = mode;
         LibraryEmblem.Visibility = mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
         SyncSubTabButtons(mode);
@@ -123,6 +131,7 @@ public sealed partial class LibraryPage : Page
 
         WallFrontScroll.Visibility = Visibility.Collapsed;
         TrackTable.Visibility = Visibility.Collapsed;
+        FoldersView.Visibility = Visibility.Collapsed;
         AlbumsGridView.Visibility = Visibility.Collapsed;
         ArtistsGridView.Visibility = Visibility.Collapsed;
         PlaylistsGridView.Visibility = Visibility.Collapsed;
@@ -135,8 +144,16 @@ public sealed partial class LibraryPage : Page
                 case "wall":
                     PageHeading.Text = "曲库";
                     PageSubHeading.Text = "";
+                    _ = RefreshFoldersTabVisibilityAsync();
                     await RenderWallFrontAsync();
                     WallFrontScroll.Visibility = Visibility.Visible;
+                    break;
+
+                case "folders":
+                    PageHeading.Text = "文件夹";
+                    PageSubHeading.Text = "按实际目录结构浏览与连播";
+                    await LoadFoldersViewAsync(_activeFolderId);
+                    if (_mode == mode) FoldersView.Visibility = Visibility.Visible;
                     break;
 
                 case "favorites":
@@ -569,7 +586,7 @@ public sealed partial class LibraryPage : Page
             var tracks = await _services.CoreRepository.GetRandomLibraryTracksAsync();
             if (!IsLoaded) return;
             if (tracks.Count == 0) _services.MainWindow?.ShowToast("暂时没有可随机播放的歌曲");
-            else await _services.PlaybackStore.PlayQueueAsync(tracks);
+            else await _services.PlaybackStore.PlayQueueAsync(tracks, shuffled: true);
         }
         finally { button.IsEnabled = true; }
     }

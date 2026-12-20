@@ -1,20 +1,17 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Services;
 using Windows.Foundation;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TrackFerry.Desktop.Controls;
 
 /// <summary>
-/// 1:1 复刻 Web Library.tsx + app.css .wall 标志性倾斜流动唱片封面墙：
-/// - 整体 -2.2° 微倾 + scale(1.03)
-/// - 3 行采用 TranslateTransform 60fps 真无缝正反双向缓慢漂移（第 2 行反向）
-/// - 鼠标悬停墙面柔和暂停；悬停单张唱片放大 1.13x 并回正 +2.2° 浮起显露专辑名/歌手
-/// - 点击任意唱片直接进入专辑详情页
+/// 三行倾斜的封面墙，中间行反向。悬停暂停并显示专辑信息，点击进入详情。
 /// </summary>
 public sealed class AlbumWallControl : UserControl
 {
@@ -25,16 +22,13 @@ public sealed class AlbumWallControl : UserControl
     private readonly Grid _clipViewport;
     private readonly StackPanel _tiltedRowsHost;
     private readonly List<WallRowState> _rows = new();
-    private readonly DispatcherTimer _timer;
+    private readonly UISettings _settings = new();
+    private AlbumWallMotion _motion = new();
+    private long _lastFrame;
+    private bool _rendering;
     private bool _hovered;
 
-    private sealed class WallRowState
-    {
-        public required TranslateTransform Transform { get; init; }
-        public required double PeriodWidth { get; init; }
-        public double Offset { get; set; }
-        public required double Direction { get; init; } // -1 左移, +1 右移
-    }
+    private sealed record WallRowState(TranslateTransform Transform, UIElement SecondCopy, bool Reverse);
 
     public event EventHandler<AlbumItem>? AlbumClicked;
 
@@ -47,9 +41,9 @@ public sealed class AlbumWallControl : UserControl
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new CompositeTransform
             {
-                Rotation = -2.2,
-                ScaleX = 1.04,
-                ScaleY = 1.04
+                Rotation = AlbumWallMotion.Tilt,
+                ScaleX = AlbumWallMotion.Zoom,
+                ScaleY = AlbumWallMotion.Zoom
             }
         };
 
@@ -70,20 +64,19 @@ public sealed class AlbumWallControl : UserControl
             };
         };
 
-        _clipViewport.PointerEntered += (_, _) => _hovered = true;
-        _clipViewport.PointerExited += (_, _) => _hovered = false;
+        _clipViewport.PointerEntered += (_, _) => { _hovered = true; Stop(); };
+        _clipViewport.PointerExited += (_, _) => { _hovered = false; Start(); };
 
         Content = _clipViewport;
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _timer.Tick += (_, _) => TickWall();
-
-        Loaded += (_, _) => _timer.Start();
-        Unloaded += (_, _) => _timer.Stop();
+        Loaded += (_, _) => Start();
+        Unloaded += (_, _) => { Stop(); _hovered = false; };
     }
 
     public void SetAlbums(IReadOnlyList<AlbumItem> albums, bool shuffle = false)
     {
+        Stop();
+        _motion = new AlbumWallMotion();
         _tiltedRowsHost.Children.Clear();
         _rows.Clear();
         if (albums.Count == 0) return;
@@ -100,8 +93,6 @@ public sealed class AlbumWallControl : UserControl
             var rowAlbums = expanded.Where((_, idx) => idx % RowCount == r).ToList();
             if (rowAlbums.Count == 0) continue;
 
-            var stride = TileSize + TileGap;
-            var period = rowAlbums.Count * stride;
             var tx = new TranslateTransform();
 
             var strip = new StackPanel
@@ -131,17 +122,9 @@ public sealed class AlbumWallControl : UserControl
             };
             _tiltedRowsHost.Children.Add(rowContainer);
 
-            var dir = r % 2 == 1 ? 1.0 : -1.0; // 第 2 行反向向右流动
-            var initialOffset = dir > 0 ? -period : 0.0;
-            tx.X = initialOffset;
-            _rows.Add(new WallRowState
-            {
-                Transform = tx,
-                PeriodWidth = period,
-                Offset = initialOffset,
-                Direction = dir
-            });
+            _rows.Add(new WallRowState(tx, strip.Children[rowAlbums.Count], r % 2 == 1));
         }
+        Start();
     }
 
     private UIElement BuildTile(AlbumItem album, int seedIdx)
@@ -209,7 +192,7 @@ public sealed class AlbumWallControl : UserControl
             caption.Opacity = 1.0;
             tileTransform.ScaleX = 1.13;
             tileTransform.ScaleY = 1.13;
-            tileTransform.Rotation = 2.2; // 悬停回正（抵消墙面 -2.2° 倾斜）
+            tileTransform.Rotation = -AlbumWallMotion.Tilt;
             Canvas.SetZIndex(tile, 20);
         };
         tile.PointerExited += (_, _) =>
@@ -224,24 +207,36 @@ public sealed class AlbumWallControl : UserControl
         return tile;
     }
 
-    private void TickWall()
+    private void Start()
     {
-        if (_hovered || _rows.Count == 0) return;
+        if (_rendering || !IsLoaded || _hovered || _rows.Count == 0 || !_settings.AnimationsEnabled) return;
+        _lastFrame = Stopwatch.GetTimestamp();
+        _rendering = true;
+        CompositionTarget.Rendering += OnFrame;
+    }
 
-        const double speed = 0.52;
+    private void Stop()
+    {
+        if (!_rendering) return;
+        CompositionTarget.Rendering -= OnFrame;
+        _rendering = false;
+    }
+
+    private void OnFrame(object? sender, object args)
+    {
+        var now = Stopwatch.GetTimestamp();
+        _motion.Advance(Stopwatch.GetElapsedTime(_lastFrame, now).TotalSeconds);
+        _lastFrame = now;
+        var dpiScale = XamlRoot?.RasterizationScale ?? 1;
         foreach (var row in _rows)
         {
-            var next = row.Offset + row.Direction * speed;
-            if (row.Direction < 0 && next <= -row.PeriodWidth)
-            {
-                next += row.PeriodWidth;
-            }
-            else if (row.Direction > 0 && next >= 0)
-            {
-                next -= row.PeriodWidth;
-            }
-            row.Offset = next;
-            row.Transform.X = next;
+            // 以第二份首张的实际排版位置为周期，包含非整数 DPI 下的间距取整。
+            var period = row.SecondCopy.ActualOffset.X;
+            if (period <= 0) continue;
+            var (x, y) = _motion.Offset(period, row.Reverse, dpiScale);
+            if (row.Transform.X == x && row.Transform.Y == y) continue;
+            row.Transform.X = x;
+            row.Transform.Y = y;
         }
     }
 }

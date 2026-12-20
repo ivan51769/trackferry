@@ -3196,8 +3196,7 @@ private fun DetailTrackRow(
                             TfVectorIcon(
                                 icon = TfIcon.Play,
                                 tint = palette.inkInv,
-                                size = DesignTokens.Layout.dockBottomMarginDp,
-                                modifier = Modifier.offset(x = DesignTokens.Glass.borderWidth),
+                                size = DesignTokens.Layout.dockBottomMarginDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
                             )
                         }
                     }
@@ -3238,8 +3237,7 @@ private fun DetailTrackRow(
                         TfVectorIcon(
                             icon = TfIcon.Play,
                             tint = palette.inkInv,
-                            size = DesignTokens.Layout.playerCoverRadiusDp,
-                            modifier = Modifier.offset(x = DesignTokens.Glass.borderWidth),
+                            size = DesignTokens.Layout.playerCoverRadiusDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
                         )
                     }
                 }
