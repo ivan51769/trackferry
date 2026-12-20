@@ -59,7 +59,7 @@ public static class BrandAssets
         "covers/playlist-cafe.png"
     };
 
-    public static ImageSource? Load(string relativePath)
+    public static ImageSource? Load(string relativePath, int decodePixelWidth = 0)
     {
         var full = Path.Combine(AppContext.BaseDirectory, "Assets", relativePath.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(full)) return null;
@@ -68,7 +68,14 @@ public static class BrandAssets
         {
             return new SvgImageSource(uri);
         }
-        return new BitmapImage(uri);
+        var bmp = new BitmapImage();
+        if (decodePixelWidth > 0)
+        {
+            bmp.DecodePixelType = DecodePixelType.Physical;
+            bmp.DecodePixelWidth = decodePixelWidth;
+        }
+        bmp.UriSource = uri;
+        return bmp;
     }
 
     public static ImageSource? AppTile() => Load("brand/app-tile.png");
@@ -86,7 +93,7 @@ public static class BrandAssets
     /// <summary>
     /// 优先加载真实服务端封面 URL（对受鉴权路径自动携带 Token/Cookie 异步填充），无 URL 时按专辑/歌单/歌手名稳定映射到本地高清艺术封面。
     /// </summary>
-    public static ImageSource? CoverFor(string? coverUrl, string? titleOrKey, int fallbackIndex = 0, bool playlist = false)
+    public static ImageSource? CoverFor(string? coverUrl, string? titleOrKey, int fallbackIndex = 0, bool playlist = false, int decodePixelWidth = 0)
     {
         var fallbackRelative = playlist ? "covers/library.jpg" : ResolveFallbackCoverPath(titleOrKey, fallbackIndex);
         var fallbackFull = Path.Combine(AppContext.BaseDirectory, "Assets", fallbackRelative.Replace('/', Path.DirectorySeparatorChar));
@@ -95,7 +102,7 @@ public static class BrandAssets
         {
             if (coverUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             {
-                return AuthenticatedImageLoader.CreateDeferredBitmap(coverUrl, fallbackFull);
+                return AuthenticatedImageLoader.CreateDeferredBitmap(coverUrl, fallbackFull, decodePixelWidth);
             }
             if ((coverUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                  coverUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
@@ -103,13 +110,26 @@ public static class BrandAssets
             {
                 if (AuthenticatedImageLoader.NeedsAuthenticatedFetch(coverUrl))
                 {
-                    return AuthenticatedImageLoader.CreateDeferredBitmap(coverUrl, fallbackFull);
+                    return AuthenticatedImageLoader.CreateDeferredBitmap(coverUrl, fallbackFull, decodePixelWidth);
                 }
-                return new BitmapImage(remoteUri);
+                var bmp = new BitmapImage();
+                if (decodePixelWidth > 0)
+                {
+                    bmp.DecodePixelType = DecodePixelType.Physical;
+                    bmp.DecodePixelWidth = decodePixelWidth;
+                }
+                bmp.UriSource = remoteUri;
+                return bmp;
             }
         }
 
-        return Load(fallbackRelative);
+        return Load(fallbackRelative, decodePixelWidth);
+    }
+
+    public static string ResolveFallbackCoverFullPath(string? titleOrKey, int fallbackIndex = 0, bool playlist = false)
+    {
+        var fallbackRelative = playlist ? "covers/library.jpg" : ResolveFallbackCoverPath(titleOrKey, fallbackIndex);
+        return Path.Combine(AppContext.BaseDirectory, "Assets", fallbackRelative.Replace('/', Path.DirectorySeparatorChar));
     }
 
     private static string ResolveFallbackCoverPath(string? titleOrKey, int fallbackIndex)
